@@ -10,7 +10,6 @@ LazyArrays = "5078a376-72f3-5289-bfd5-ec5146d43c02"
 Nullables = "4d1e1d77-625e-5b40-9113-a560ec7a8ecd"
 ParserAlchemy = "5ae71ed2-6f8a-4ed1-b94f-e14e8158f19e"
 TextParse = "e0df1984-e451-5cb5-8b61-797a481e67e3"
-Transducers = "28d57a85-8fef-5791-bfe6-a80928e7c999"
 VectorDicts = "a01be448-a150-47eb-8a58-dea694c08700"
 
 [compat]

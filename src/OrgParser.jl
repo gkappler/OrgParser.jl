@@ -17,8 +17,8 @@ using VectorDicts
 ## Org Mode Tuple Types 
 
 export OrgEntry
-OrgEntry = NamedTuple{(:level, :order, :prio, :todo, :title, :tags, :icon, :properties, :planning, :logbook, :body),
-                      Tuple{Int64,Int64,String, Union{Missing,Symbol},Array{LineContent,1},Array{Symbol,1},String,VectorDict{Symbol,String},VectorDict{Symbol,String},Array{String,1},Body{Token,LineContent}}}
+OrgEntry = NamedTuple{(:order, :level, :prio, :todo, :title, :tags, :planning, :icon, :properties, :logbook, :body),
+                      Tuple{Int64,Int64,String,Union{Missing,Symbol},Array{AbstractToken,1},Array{Symbol,1},VectorDict{Symbol,String},String,VectorDict{Symbol,String},Array{String,1},Array{Array{Line{Token,AbstractToken},1},1}}}
 
 import Base: copy
 Base.copy(x::OrgEntry) =
@@ -36,14 +36,17 @@ Base.print(io::IO, m::MIME, a...) =
     for x in a
         show(io,m,x)
     end
-Base.show(io::IO, x::Type{OrgEntry}) = print(io,"OrgEntry")
+## Base.show(io::IO, x::Type{OrgEntry}) = print(io,"OrgEntry")
 function Base.show(io::IO, x::OrgEntry)
     compact = get(io, :compact, false)
     !compact && print(io,repeat('*',x.level)," ")
-    isnull(x.todo) || printstyled(io, x.todo === missing ? "" : x.todo, " " ; bold=true,
-                                  color=:yellow)
+    printstyled(io, x.todo === missing ? "" : x.todo, " " ; bold=true,
+                color=:yellow)    
+    for h in x.title
+        print(io,h)
+    end
     tags = isempty(x.tags) ? "" : "       :" * join(x.tags, ":") *":"
-    print(io, x.title, tags)
+    print(io, tags)
     if !compact && !isempty(x.properties)
         print(io,"\n",
               ":PROPERTIES:\n",
@@ -351,12 +354,7 @@ block = seq(
       ]
     end)
 
-## todo: remove 
-seq_vcat(::Type{T}, x::NamedTuple) where T = seq_vcat(convert(T,x))
-seq_vcat(::Type{T}, x::T) where T = T[ x ]
-seq_vcat(::Type{T}, x::Vector{T}) where T = seq_vcat.(T, x)
-seq_vcat(::Type{T}, x::Vector{S}) where {T,S} = seq_vcat(seq_vcat.(T, x))
-seq_vcat(::Type{T}, x::Vector{Vector{S}}) where {T,S} = seq_vcat(seq_vcat.(T, x))
+
 
 function make_paragraph(v)
     v_ = convert(Vector{Line{Token,LineContent}}, v )
@@ -453,10 +451,12 @@ todo_icons = Dict{Symbol, String}(
 import DataStructures: SortedDict
 import ParserAlchemy: remove_null
 export org
+
+import BasePiracy: _convert
 function org(a...; default=nothing,
              kw...)
     if default !== nothing
-        default_constructor = (;kw... ) -> convert(default,(; kw...))
+        default_constructor = (;kw... ) -> _convert(default,(; kw...))
     else
         @warn "provide default type conversion, e.g. OrgEntry named tuple" maxlog=1
         default_constructor = (;kw... ) -> (; kw...)
@@ -468,7 +468,7 @@ function org(a...; default=nothing,
         [ c => default_constructor for c in a if c isa Symbol ]...,
         [ Symbol(c) => default_constructor for c in a if c isa AbstractString ]...,
         [ c => default_constructor for c in keys(todo_icons) ]...,
-        [ ( c.first => (;kw...) -> convert(c.second, (;kw...)) )
+        [ ( c.first => (;kw...) -> _convert(c.second, (;kw...)) )
           for c in kw if c.second isa Type ]...,
     )
 
@@ -480,7 +480,7 @@ function org(a...; default=nothing,
         :level => stars, whitespace,
         :prio => instance(String, (v,i) -> isempty(v) ? "B" : v[2],
                           opt(priority, default=String[])),
-        :todo => opt(instance(Symbol, (v,i) -> v, alt([ string(x) for x in todo ]...))),
+        :todo => opt(instance(Symbol, (v,i) -> Symbol(v), alt([ string(x) for x in todo ]...))),
         opt(whitespace),
         :title_tags => alt(seq(NamedTuple, :title => content, opt(whitespace),
                                :tags => tags, indentation, newline; combine=true),
@@ -518,20 +518,8 @@ function org(a...; default=nothing,
         ; transform=merge_org_entry)
     
     
-    (;
-     title       = title,
-     tags        = tags,
-     headline    = headline,
-     property    = property,
-     properties  = properties,
-     comment     = comment,
-     list_line   = list_line,
-     content     = content,
-     line_parser = line_parser,
-     named       = named,
-     body        = body,
-     entry       = entry,planning=planning
-     )
+    ( headline    = headline,
+      entry       = entry )
 end 
 
 export body_fields
@@ -541,21 +529,40 @@ body_fields(o) = [ t.name => t.value
                 for t in l.tokens ## trycatch? assumes all lines!!!
                 if t isa Token && !(t.name in [:literal, :delimiter])  ]
 
-keyword = r"[^\| \n]+"
+keyword = instance(Symbol,(v,i)->Symbol(v),r"^[^\| \n]+")
 todo_def  = seq(NamedTuple,
                 r"#\+TODO:", whitespace,
                 :todo => rep_delim_par(keyword, r" +"),
                 :done => opt(r" *\|",
                              rep_delim_par(keyword, r" +");
-                             default=String[],
+                             default=Symbol[],
                              transform_seq=2),
                 newline;
-                log=false, transform = :instance)
-header = instance(NamedTuple, 
+                log=false)
+
+function collect_namedtuple(x::AbstractVector{<:Pair})
+    r = Dict{Symbol,Any}()
+    for (k,v) in x
+        if haskey(r,k)
+            if r[k] isa Vector
+                r[k] = [r[k]...,v]
+            else
+                r[k] = [r[k],v]
+            end
+        else
+            r[k] = v
+        end
+    end
+    (;pairs(r)...)
+end
+
+header = instance(NamedTuple,
+                  (v,i) -> collect_namedtuple(v),
                   rep(alt(
                       :todo_keywords => todo_def,
-                      :ignored => r"^(?:[^*\n][^\n]*\n|\n)");
-                      log=false))
+                      :ignored => instance(String,r"^(?:[^*\n][^\n]*\n|\n)"));
+                      log=false)
+                  )
     
 target_pattern =
     seq(NamedTuple,
@@ -563,15 +570,15 @@ target_pattern =
         :headline => opt(seq("/* ", content; transform = 2)); combine=true)
 
 export parse_org
-function parse_org(s; todo_keywords= Symbol["TODO","DONE",
+function parse_org(s; todo_keywords= Symbol.(["TODO","DONE",
                "START", "FRONT", "STURM", "TODO", "FERTIG", "ABBRUCH", "DELEG", "DONE",
                "ORDNE", "TEXTEN", "EINARBEITEN", "VERBESSERN", "PRÜFEN", "DRAFT", "TRANSCRIBE",
                "WIEDER", "SOMEDAY", "MAYBE", "HORIZONT",
                "RECHERCHIERE", "KAUFE", "LESE", "WEITERLESE", "QUELLE", "EXCERPT",
                "COMMUN", "WARTEN", "ENTSCHEIDE", "KLÄREN", "FRAGE", "ANMERK",
                "PERSON", "DOCUMENT", "PRESENTATION", "REPORT", "MSTONE", "RESULT", "OBJECTIVE", "PROJECT"
-               ], subst=Dict{Symbol, Any}(), kw...)
-    n=lastindex(s)
+               ]), subst=Dict{Symbol, Any}(), kw...)
+    n=@show lastindex(@show s)
     head, i = tryparsenext(header,s,1,n)
     ## @info "org head start" s[i:min(end, i+100)]
     ## @info "org header" value(head)
@@ -601,173 +608,5 @@ end
 
 
 
-
-"""
-preliminary line type implementation with tokens. todo: make structs!!!!
-"""
-function line_enclosing(x)
-    parts = split(string(variable(x)), "_")
-    if lastindex(parts)==2
-        if parts[2]=="drawer"
-            ( typ = :drawer, env=parts[1], variable = nothing, indent = 0 )
-        else
-            ( typ = :block, env=parts[2], variable = parts[1], indent = 0 )
-        end
-    elseif lastindex(parts)==1 && ! (parts[1] in ["whitespace", "list"])
-        ( typ = :block, env = parts[1], variable = nothing, indent = 0 )
-    else
-        ( typ = variable(x), env = nothing, variable = nothing, indent = lastindex(value(x)) )
-        ## nothing
-    end
-end
-
-# line_enclosing(x)
-function orgLine(is::Vector{Token}, ts::Vector{String})::Vector{String}
-    if isempty(is)
-        String[ ts..., "\n" ]
-    else
-        l=first(is)
-        inner = orgLine(is[2:end], ts)
-        e = line_enclosing(l)
-        name = e.variable === nothing ? "" : "#+name: " * e.variable * "\n"
-        if e.typ == :block
-            String[ name, "#+begin_", e.env, "\n",
-                    inner...,  "#+end_", e.env, ""
-                    ]
-        elseif e.typ == :drawer
-            String[ ":", e.env, ":\n", inner..., ":END:" ]
-        else
-            String[ string(l), inner... ]
-            # error(string(is))
-        end
-    end
-end
-
-## todo:
-
-
-struct Renderer{A}
-    f::Function
-    make_line::Function
-    inter_line::Vector{A}
-end
-
-
-
-@enum IndentStrategy  NewParagraph NewIndent Append
-function indentStrategies(prevli::Token, li::Token, suffix::Vector{Token})
-    e = line_enclosing(li)
-    pe = line_enclosing(prevli)
-    if e.typ === :whitespace
-        if pe.typ in [:drawer, :block]
-            ( NewParagraph, suffix )
-        elseif length(value(li)) == length(value(prevli))
-            ( Append, suffix )
-        else
-            ( NewIndent, suffix )
-        end
-    elseif e.typ == :list
-        if pe.typ == :block
-            ( NewParagraph, suffix )
-        else
-            ( NewIndent, suffix )
-        end
-    elseif e.typ in [:drawer, :block]
-        if li == prevli
-            nothing            
-        else
-            ( NewParagraph, suffix )
-        end
-    end
-end
-
-import BasePiracy
-import BasePiracy: modify, ID
-CharInOrgTrie{T}=NamedTuple{(:id_path, :par, :line, :token, :char), Tuple{Vector{ID{T}}, Int, Int, Int, Int}}
-export mapWithIndent
-# function mapWithIndent(par::Int, lines::Vector{Line}, past_lines::Vector{A}, current_indent::TokenString, current_line::Vector{A} ) where A
-#     mapWithIndent(
-#         Renderer{String}(string,orgLine),
-#         (id_path=ID[], par=par, line=0, token=0, char=0),
-#         lines, past_lines, current_indent, current_line )
-# end
-function mapWithIndent(par::T) where {T <: Body}
-    join(join.(mapWithIndent(
-        Renderer{String}((p,x) -> [ string(x) ], orgLine, []),
-        (id_path=ID{String}[], par=i, line=0, token=0, char=0),
-        par[i], String[], [Token(:whitespace,"")], String[] )
-                for i in 1:length(par)
-                ), "\n") * "\n"
-end
-
-function mapWithIndent(r::Renderer{A}, here::CharInOrgTrie{Ti}, lines::P, past_lines::Vector{A}, current_indent::Vector{Token}, current_line::Vector{A} ) where {Ti, A, P <: Paragraph }
-    @assert past_lines !== nothing
-    if (isempty(lines))
-        vcat(past_lines,
-             r.make_line(current_indent, A[ current_line..., r.inter_line... ])
-             )
-    else
-        line = first(lines)
-        differing_indent =
-            filter( x -> x!==nothing,
-                    [ indentStrategies(current_indent[i], line.indent[i], current_indent)
-                      for i in 1:min(lastindex(line.indent),lastindex(current_indent)) ]
-                    )
-
-
-        ( strategy, indent_part ) =
-            isempty(differing_indent) ? ( Append, [] )  : ( first(differing_indent) )
-
-        ## todo: foldl with point
-        
-        line_elements =
-            vcat(Vector{A}[ r.f( modify(here; token=i), line.tokens[i])
-              for i in 1:lastindex(line.tokens)
-              ]...)
-
-        nextline = modify(here; line = here.line + 1 )
-        ( lines_, indent_::Vector{Token}, tokens_::Vector{A} ) =
-            if strategy==Append
-                ( past_lines
-                  , current_indent
-                  , if isempty(current_line)
-                  line_elements
-                  else
-                  A[ current_line..., r.inter_line..., line_elements... ]
-                  end
-                  )
-            else# if strategy==NewIndent
-                currentline = r.make_line(indent_part, current_line)
-                ( A[ past_lines..., currentline... ]
-                  , line.indent
-                  , line_elements
-                  )
-            # elseif strategy==NewParagraph
-            #     if isempty(current_line)
-            #         (  past_lines 
-            #            , line.indent
-            #            , line_elements
-            #            )
-            #     else
-            #         ( A[ past_lines...
-            #              , r.inter_line...
-            #              , r.make_line(indent_part,
-            #                            A[ current_line...,
-            #                               r.inter_line...
-            #                               ] )... ]
-            #            , line.indent
-            #            , line_elements
-            #           )
-            #     end
-            end
-        ##@info "" current_line lines_ indent_ tokens_
-        mapWithIndent(r, nextline, lines[2:end], lines_, indent_, tokens_  )
-    end
-end
-
-##import Base: join
-## export join
-## Base.convert(x::TokenString) = Token(:tokenstring, join(x,"\n"))
-## Base.join(x::Paragraph) = Token(:paragraph, join(x,"\n"))
 
 end # module

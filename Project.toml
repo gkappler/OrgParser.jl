@@ -3,6 +3,16 @@ uuid = "0427ab5f-b175-4e9a-ab70-a391434b1bb6"
 authors = ["Gregor Kappler"]
 version = "0.1.0"
 
+[deps]
+BasePiracy = "487cab20-c1cc-457b-b83b-8a75c3c82131"
+DataStructures = "864edb3b-99cc-5e75-8d2d-829cb0a9cfe8"
+LazyArrays = "5078a376-72f3-5289-bfd5-ec5146d43c02"
+Nullables = "4d1e1d77-625e-5b40-9113-a560ec7a8ecd"
+ParserAlchemy = "5ae71ed2-6f8a-4ed1-b94f-e14e8158f19e"
+TextParse = "e0df1984-e451-5cb5-8b61-797a481e67e3"
+Transducers = "28d57a85-8fef-5791-bfe6-a80928e7c999"
+VectorDicts = "a01be448-a150-47eb-8a58-dea694c08700"
+
 [compat]
 julia = "1"
 

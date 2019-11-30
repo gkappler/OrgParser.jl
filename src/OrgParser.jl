@@ -6,7 +6,7 @@ import Nullables: Nullable, isnull
 
 using ParserAlchemy
 import ParserAlchemy: whitespace, word, number, delimiter, inline, newline, emptyline, indentation
-import ParserAlchemy: seq_vcat, enum_label
+import ParserAlchemy: enum_label
 
 using ParserAlchemy.Tokens
 import ParserAlchemy.Tokens: tokenstring
@@ -19,6 +19,13 @@ using VectorDicts
 export OrgEntry
 OrgEntry = NamedTuple{(:order, :level, :prio, :todo, :title, :tags, :planning, :icon, :properties, :logbook, :body),
                       Tuple{Int64,Int64,String,Union{Missing,Symbol},Array{AbstractToken,1},Array{Symbol,1},VectorDict{Symbol,String},String,VectorDict{Symbol,String},Array{String,1},Array{Array{Line{Token,AbstractToken},1},1}}}
+
+export seq_vcat
+seq_vcat(r, i) = seq_vcat(r)
+seq_vcat(r::Nothing)  = [ ]
+seq_vcat(r::T) where T = T[ (r) ]
+seq_vcat(r::Vector) = vcat( [ ( seq_vcat( x )) for x in r]... )
+
 
 import Base: copy
 Base.copy(x::OrgEntry) =
@@ -277,9 +284,10 @@ drawer = seq(
         (v,i) -> [ tokenize(line_parser,x)
                    for x in v ]),
     indentation,":END:",indentation, newline;
-    transform = (v,i) -> let  block_indent=Token(Symbol(v[3]*"_drawer"), v[1])
-    [ Line{Token,LineContent}([ block_indent, x.indent... ],
-                        x.tokens)
+    transform = (v,i) -> let  block_indent = [ Token(:whitespace, v[1]),
+                                               Token(:orgdrawer, v[3]) ]
+    [ Line{Token,LineContent}([ block_indent..., x.prefix... ],
+                              x.tokens)
       for x in v[7]
       ]
     end)
@@ -311,8 +319,10 @@ named = seq(
         transform= (v,i) -> [ tokenize(line_parser,x)
                               for x in v ]),
     r"#\+end_"i, drawer_name, opt(indentation), newline;
-    transform = (v,i) -> let block_indent=Token(Symbol(v[4]*"_"*v[8]), v[1])
-    [ Line{Token,LineContent}([ block_indent, x.indent... ],
+    transform = (v,i) -> let block_indent = [ Token(:whitespace, v[1]),
+                                              Token(:name,v[4]),
+                                              Token(:orgblock,v[8]) ]
+    [ Line{Token,LineContent}([ block_indent..., x.prefix... ],
                         x.tokens)
       for x in v[11]
       ]
@@ -348,7 +358,7 @@ block = seq(
                               for x in v ]),
     r"#\+end_"i, drawer_name, indentation, newline;
     transform = (v,i) -> let block_indent=Token(Symbol(v[3]), v[1]*v[5])
-    [ Line{Token,LineContent}([ block_indent, x.indent... ],
+    [ Line{Token,LineContent}([ block_indent, x.prefix... ],
                         x.tokens)
       for x in v[7]
       ]

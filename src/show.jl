@@ -192,7 +192,7 @@ function print_title(io::IO, m::MIME"text/org", x)
         x.todo !== missing && printstyled(io, x.todo, " " ; bold=true,
                                           color=:yellow)
     else
-        x.todo !== missing && print(io, "#+KEYWORD: ",x.todo)
+        x.todo !== missing && println(io, "#+KEYWORD: ",x.todo)
         print(io,"#+TITLE: ")
     end
     for h in x.title

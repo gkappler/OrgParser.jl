@@ -275,19 +275,19 @@ wrap_line(v::Vector{Line{NamedString,T}},block_indent::NamedString...) where T =
     Repeat_until(Either(clockentry, line_parser),indentation*":END:"),
     indentation, newline)
 
-@with_names planning_parser = Repeat(
+@with_names planning_parser = 
     Sequence(#Pair{Symbol,String},
              Sequence(
                  2,
                  indentation,
                  map(lowersymbol,
-                     caseless(Either("CLOSED","DEADLINE","SCHEDULED"))),
+                     caseless(Either("CLOSED","DEADLINE","SCHEDULED","SENT"))),
                  ":"
              ), re"[ \t\n\r]*",
              org_ts_regexp_both, re"[ \t\n\r]*"
              ) do v
     Symbol(v[1])=>v[3]
-    end)
+    end
 
 
 
@@ -418,6 +418,7 @@ end
 header = map(bykey,
              Repeat(Either(
                  WithFirst(:todo_keywords, todo_def),
+                 WithFirst(:planning, planning_parser),
                  WithFirst(:properties, global_property),
                  WithFirst(:body, body_parser))
              ))

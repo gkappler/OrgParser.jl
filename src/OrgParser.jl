@@ -10,7 +10,7 @@ struct OrgEntry
     todo::Union{Missing,Symbol}
     title::Array{AbstractToken,1}
     tags::Array{Symbol,1}
-    planning::result_type(planning_parser)
+    planning::Vector{result_type(planning_parser)}
     #    icon::String
     properties::result_type(properties_parser)
     logbook::result_type(logbook_parser)
@@ -66,6 +66,9 @@ todo_icons = Dict{Symbol, String}(
 
 export org
 
+@with_names tag = map(Symbol, !re"[[:alnum:]_@#%]+")
+@with_names tags = Sequence(2,":", join(tag,":"),":")
+
 function org(todo=collect(string.(keys(todo_icons))))
     ## @info "parsing with $todo"
     
@@ -78,8 +81,6 @@ function org(todo=collect(string.(keys(todo_icons))))
     # @with_names title = !re"[^\n]*"
 
     # TAGS is made of words containing any alpha-numeric character, underscore, at sign, hash sign or percent sign, and separated with colons.
-    @with_names tag = map(Symbol, !re"[[:alnum:]_@#%]+")
-    @with_names tags = Sequence(":", join(tag,":"),":")[2]
 
     headline = Sequence(
         # NamedTuple, 
@@ -99,7 +100,7 @@ function org(todo=collect(string.(keys(todo_icons))))
             ## OrgEntry, ## transform return type
             :index => MatchRange(Always()),
             :headline => headline,
-            :planning => planning_parser,
+            :planning => Repeat(planning_parser),
             :properties => Optional(properties_parser),
             :logbook => Optional(logbook_parser),
             :body => body_parser)) do v
@@ -138,6 +139,20 @@ orgparser = after(header) do head
           for kw in [head.todo_keywords.todo..., head.todo_keywords.done...]
           ]
     end
+    print(head)
+    props = get(head,:properties,Pair{Symbol,String}[])
+    title_tags = Sequence(
+        :title => Lazy(content),
+        :tags => Optional(
+            Sequence(
+                2,
+                whitespace_horizontal,
+                tags)),
+        AtEnd())
+
+    tt = title_tags(@show _getindex(props,:TITLE,""))
+    _delete!(props,:TITLE)
+    #readline()
     map(Repeat(org(todo).entry)) do hs
         ## head,v
         t = Trie{Int,OrgEntry}(
@@ -145,10 +160,10 @@ orgparser = after(header) do head
                 0,
                 "B",
                 missing,
-                [],
-                [],
-                [],
-                get(head,:properties,[]),
+                tt.title,
+                tt.tags,
+                get(head,:planning,[]),
+                props,
                 [],
                 (vcat(get(head,:body,[[]])...)))
         )

@@ -187,41 +187,6 @@ read(x::String) =
 
 
 
-export print_org_tree
-print_org_tree(x) = print_org_tree(stdout,x)
-
-print_org_tree(io::IO, x) =
-    print(io,x)
-print_org_tree(io::IO, x::AbstractToken) =
-    x != Token(:whitespace, "\n") && print(io,x)
-function print_org_tree(io::IO, tree::Vector)
-    for b in tree
-        print_org_tree(io, b)
-    end
-end
-function print_org_tree(io::IO, b::Pair)
-    l, inner = b
-    print_org_tree(io::IO, NamedString(l), inner)
-end
-function print_org_tree(io::IO, b::NamedString{:name}, inner)
-    print(io, "#+name: ", value(l), "\n")
-    print_org_tree(io, inner)
-end
-function print_org_tree(io::IO, b::NamedString{:orgblock}, inner)
-    print(io, "#+begin_", value(l), "\n")
-    print_org_tree(io, inner)
-    print(io,  "#+end_", value(l), "\n")
-end
-function print_org_tree(io::IO, b::NamedString{:orgdrawer}, inner)
-    print(io, ":", value(l), ":\n")
-    print_org_tree(io, inner)
-    print(io, ":END:\n" )
-end
-
-
-
-
-
 import Base: copy
 Base.copy(x::OrgEntry) =
     let x_ = (; x...)
@@ -233,57 +198,10 @@ Base.copy(x::OrgEntry) =
            
 fullfile(x::OrgEntry) = nothing ##string(x.title)
 
-import Base: print
-function print_title(io::IO, x)
-    printstyled(io, x.todo === missing ? "" : x.todo, " " ; bold=true,
-                color=:yellow)    
-    for h in x.title
-        printstyled(io,h;bold=true)
-    end
-end
-
-Base.print(io::IO, m::MIME, a...) =
-    for x in a
-        show(io,m,x)
-    end
-function Base.show(io::IO, x::OrgEntry)
-    compact = get(io, :compact, false)
-    verbose = get(io, :verbose, false)
-    if get(io, :headline, true)
-        !compact && print(io,repeat('*',x.level)," ")
-        print_title(io,x)
-    end
-    tags = isempty(x.tags) ? "" : "       :" * join(x.tags, ":") *":"
-    printstyled(io, tags;bold=true,color=:yellow)
-    if verbose && !isempty(x.properties)
-        print(io,"\n",
-              ":PROPERTIES:\n",
-              join([ ":" * string(kv.first) * ":  " * string(kv.second)
-                     for kv in x.properties],"\n"),
-              "\n:END:"
-              )
-        print(io,"\n",
-              ":LOGBOOK:\n",
-              join([ ":CLOCK: " * string(kv)
-                     for kv in x.logbook],"\n"),
-              "\n:END:"
-              )
-    end
-    !compact && print(io,"\n", x.body)
-end
-Base.show(io::IO, m::MIME"text/markdown", x::TokenString) =    print(io,m,x...)
-Base.show(io::IO, m::MIME"text/markdown", x::Union{AbstractString,Char,Number}) =    print(io,x)
-Base.show(io::IO, m::MIME"text/markdown", x::OrgEntry) =    print(io,m,repeat('#',x.level)," ",x.title, "       ", join(x.tags, " : ") ,"\n",x.body)
 
 
-import AbstractTrees
-import AbstractTrees: printnode
-function AbstractTrees.printnode(io::IO, x::OrgEntry)
-    print_title(io,x)
-    print(io,"\n", x.body)    ##print(io,"1")
-end
-
-using Dates
 
 
+
+include("show.jl")
 end # module

@@ -25,8 +25,9 @@ end
 
 function Base.show(io::IO, m::MIME"text/md2", x::TokenPair)
     # print(io, "#+NAME: ")
+    print(io,"__")
     show(io, m, x.key)
-    println(io,":")
+    println(io,"__:")
     show(io, m, x.value)
 end
 

@@ -129,12 +129,6 @@ function org(todo=collect(string.(keys(todo_icons))))
       entry       = entry )
 end 
 
-export body_fields
-body_fields(o) = [ t.name => t.value
-                for p in o.body
-                for l in p
-                for t in l.tokens ## trycatch? assumes all lines!!!
-                if t isa Token && !(t.name in [:literal, :delimiter])  ]
 
 function relevel(x::SubTrie{Int,OrgEntry}, l=0)
     SubTrie(Tries.path(x), x.value)
@@ -224,4 +218,5 @@ fullfile(x::OrgEntry) = nothing ##string(x.title)
 
 
 include("show.jl")
+include("properties.jl")
 end # module

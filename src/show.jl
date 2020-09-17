@@ -84,7 +84,6 @@ function Base.show(io::IO, m::MIME, x::OrgEntry)
         print_logbook(io,m,x.logbook)
     end
     if !compact
-        println(io)
         show(io,m, x.body)
     end
 end
@@ -92,8 +91,6 @@ end
 Base.show(io::IO, x::OrgEntry) =
     show(io, MIME("text/org"), x)
 
-Base.show(io::IO, x::AbstractTrie{Int,OrgEntry}) =
-    show(io, MIME("text/md2"), x)
 
 
 
@@ -130,9 +127,10 @@ end
 import AbstractTrees
 import AbstractTrees: printnode
 function AbstractTrees.printnode(io::IO, x::OrgEntry)
-    print_title(io,MIME("text/org"),x)
+    print_title(io,MIME("text/org"),x,-1)
+    println(io)
     print_planning(io,MIME("text/org"),x.planning)
-    print(io,MIME("text/org"),"\n", x.body)    ##print(io,"1")
+    show(io,MIME("text/org"), x.body)    ##print(io,"1")
 end
 
 
@@ -186,14 +184,14 @@ function print_title(io::IO, m::MIME"text/md2", x)
     print(io,"*")
 end
 
-function print_title(io::IO, m::MIME"text/org", x)
-    if x.level>0
-        print(io,repeat('*',x.level)," ")
-        x.todo !== missing && printstyled(io, x.todo, " " ; bold=true,
-                                          color=:yellow)
-    else
+function print_title(io::IO, m::MIME"text/org", x, level=x.level)
+    if level==0
         x.todo !== missing && println(io, "#+KEYWORD: ",x.todo)
         print(io,"#+TITLE: ")
+    else
+        level>0 && print(io,repeat('*',level)," ")
+        x.todo !== missing && printstyled(io, x.todo, " " ; bold=true,
+                                          color=:yellow)
     end
     for h in x.title
         show(io,m,h)
@@ -203,7 +201,7 @@ end
 function print_properties(io::IO, m::MIME"text/org", x)
     isempty(x.properties) && return
     if x.level>0
-        print(io,"\n",
+        println(io,
               ":PROPERTIES:\n",
               join([ ":" * string(kv.first) * ": " * string(kv.second)
                      for kv in x.properties],"\n"),
@@ -218,7 +216,7 @@ end
 
 function print_logbook(io::IO, m::MIME"text/org", x)
     isempty(x) && return
-    print(io,"\n",
+    println(io,
           ":LOGBOOK:\n",
           join([ ":CLOCK: " * string(kv)
                  for kv in x],"\n"),

@@ -1,6 +1,6 @@
 module OrgParser
+using Tries
 include("parsers.jl")
-
 export OrgEntry
 struct OrgEntry
     #order::Int64
@@ -28,6 +28,7 @@ atlevel(x::OrgEntry, l) =
              x.body)    
 
 todo_icons = Dict{Symbol, String}(
+    :MESSAGE => "fas:fa-file-alt",
     :CASE => "fas:fa-file-alt",
     :DONE => "far:fa-check-square",
     :TODO => "far:fa-square",
@@ -142,7 +143,6 @@ function relevel(x::Trie{Int,OrgEntry}, l=0)
 end
 
 
-using Tries
 todo_keywords=collect(string.(keys(todo_icons)))
 export orgparser
 orgparser = after(header) do head
@@ -153,7 +153,6 @@ orgparser = after(header) do head
           for kw in [head.todo_keywords.todo..., head.todo_keywords.done...]
           ]
     end
-    print(head)
     props = get(head,:properties,Pair{Symbol,String}[])
     title_tags = Sequence(
         :title => Lazy(content),
@@ -164,8 +163,10 @@ orgparser = after(header) do head
                 tags)),
         AtEnd())
 
-    tt = title_tags(@show _getindex(props,:TITLE,""))
+    tt = title_tags(_getindex(props,:TITLE,""))
     _delete!(props,:TITLE)
+    kw = _getindex(props,:KEYWORD,missing)
+    _delete!(props,:KEYWORD)
     #readline()
     map(Repeat(org(todo).entry)) do hs
         ## head,v
@@ -173,7 +174,7 @@ orgparser = after(header) do head
             OrgEntry(
                 0,
                 "B",
-                missing,
+                kw === missing ? missing : Symbol(kw),
                 tt.title,
                 tt.tags,
                 get(head,:planning,[]),
@@ -210,9 +211,6 @@ Base.copy(x::OrgEntry) =
                                        if ! ( kv.first in [ :ID, :CUSTOM_ID ] ) ]))
     end
            
-fullfile(x::OrgEntry) = nothing ##string(x.title)
-
-
 
 
 

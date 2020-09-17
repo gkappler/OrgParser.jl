@@ -2,7 +2,6 @@ module OrgParser
 include("parsers.jl")
 
 export OrgEntry
-
 struct OrgEntry
     #order::Int64
     level::Int64
@@ -16,7 +15,17 @@ struct OrgEntry
     logbook::result_type(logbook_parser)
     body::Array{Array{Line{NamedString,AbstractToken},1},1}
 end
-
+atlevel(x::OrgEntry, l) =
+    OrgEntry(l,
+             x.prio,
+             x.todo,
+             x.title,
+             x.tags,
+             x.planning,
+             #    icon::String
+             x.properties,
+             x.logbook,
+             x.body)    
 
 todo_icons = Dict{Symbol, String}(
     :CASE => "fas:fa-file-alt",
@@ -64,11 +73,10 @@ todo_icons = Dict{Symbol, String}(
     :PROJECT => "far:fa-square"
 )
 
-export org
-
 @with_names tag = map(Symbol, !re"[[:alnum:]_@#%]+")
 @with_names tags = Sequence(2,":", join(tag,":"),":")
 
+export org
 function org(todo=collect(string.(keys(todo_icons))))
     ## @info "parsing with $todo"
     
@@ -127,6 +135,18 @@ body_fields(o) = [ t.name => t.value
                 for l in p
                 for t in l.tokens ## trycatch? assumes all lines!!!
                 if t isa Token && !(t.name in [:literal, :delimiter])  ]
+
+function relevel(x::SubTrie{Int,OrgEntry}, l=0)
+    SubTrie(Tries.path(x), x.value)
+end
+function relevel(x::Trie{Int,OrgEntry}, l=0)
+    r = Trie{Int,OrgEntry}(atlevel(get(x),l))
+    for (k,v) in nodes(x)
+        nodes(r)[k] = relevel(v,l+1)
+    end
+    r
+end
+
 
 using Tries
 todo_keywords=collect(string.(keys(todo_icons)))

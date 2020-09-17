@@ -75,6 +75,9 @@ Dates.LOCALES["german"] =
         ["Montag","Dienstag","Mittwoch","Donnerstag","Freitag","Samstag","Sonntag"],
         ["Mo","Di","Mi","Do","Fr","Sa","So"])
 
+inactive_ts_format = DateFormat("[Y-mm-dd e HH:MM]","english")
+md2_ts_format = DateFormat("Y-mm-dd e HH:MM","english")
+
 @with_names org_ts = Either(
     [ TextParse.DateTimeToken(DateTime,DateFormat("y-m-d e H:M",l))
       for l in ("english","german") ])

@@ -264,9 +264,11 @@ wrap_line(v::Vector{Line{NamedString,T}},block_indent::NamedString...) where T =
         Repeat_until(line_parser,indentation*":END:"),
         # Paragraph{Token,LineContent},
         indentation, newline)) do v
-            block_indent = [ NamedString(:whitespace, v[1]),
-                             NamedString(:orgdrawer, v[3]) ]
-            wrap_line(v[7],block_indent...)
+            as_paragraph(
+                Node(:drawer,
+                     Token[ Token(:whitespace, v[1]),
+                            Token(:orgdrawer, v[3]) ],
+                     v[7]))
         end
 
 
@@ -315,6 +317,21 @@ wrap_line(v::Vector{Line{NamedString,T}},block_indent::NamedString...) where T =
 # A SWITCH pattern is either “-l ”FORMAT“”, where FORMAT can contain any character but a double quote and a new line, “-S” or “+S”, where S stands for a single letter.
 # ARGUMENTS can contain any character but a new line.
 # CONTENTS can contain any character, including new lines. Though it will only contain Org objects if the block is a verse block. Otherwise, CONTENTS will not be parsed.
+attribute_parser =
+    with_name(
+        :attribute,
+        Sequence(
+            word, whitespace_maybe,"=", whitespace_maybe,
+            Repeat1(CharNotIn(" "))
+        ) do v
+        Token(v[1], intern(v[5]))
+        end
+    )
+
+attributes = join(attribute_parser, whitespace_horizontal)
+
+as_paragraph(x) =
+    Line{NamedString,LineContent}[ Line(NamedString[],LineContent[x]) ]    
 
 @with_names block = after(
     Sequence(
@@ -322,7 +339,8 @@ wrap_line(v::Vector{Line{NamedString,T}},block_indent::NamedString...) where T =
         indentation, 
         re"#\+begin_"i,
         # 3
-        !!drawer_name, indentation, newline),
+        !!drawer_name, Optional(Sequence(2,whitespace_horizontal, attributes)),
+        indentation, newline),
     Vector{Line{NamedString,LineContent}}) do prefix
         nam = prefix[3]
         map(Repeat_until(
@@ -333,20 +351,19 @@ wrap_line(v::Vector{Line{NamedString,T}},block_indent::NamedString...) where T =
                 nam,
                 indentation, newline))
             ) do v
-                wrap_line(v, NamedString(:orgblock,nam))
+                as_paragraph(Node(nam, prefix[4], v))
             end
     end;
 
 
 @with_names named =
-    map(Paragraph{NamedString,LineContent},
-        Sequence(
+    map(Sequence(
         # Paragraph{Token,LineContent},
         indentation,
         re"#\+name:"i, indentation,
         !!inline, newline,
-            block)) do v
-                            wrap_line(v[6], NamedString(:name,v[4]))
+        block)) do v
+            [ Line(NamedString[],LineContent[TokenPair(NamedString(:name,v[4]),v[6])]) ]
         end
 
 

@@ -49,6 +49,20 @@ function Base.show(io::IO, m::MIME"text/org", x::CombinedParserTools.Tokens.Node
     end
 end
 
+remove_newline_tail(x) =
+    if isempty(x)
+        x
+    elseif isempty(x[end].tokens)
+        x
+    elseif value(x[end].tokens[end])=="\n"
+        remove_newline_tail([
+            x[1:end-1]...,
+            Line(x[end].prefix, x[end].tokens[1:end-1] )])
+    else
+        x
+    end
+        
+
 function Base.show(io::IO, m::MIME"text/md2", x::CombinedParserTools.Tokens.Node)
     if x.name==:drawer
         show(io, m, x.children)
@@ -57,7 +71,15 @@ function Base.show(io::IO, m::MIME"text/md2", x::CombinedParserTools.Tokens.Node
         for l in x.children
             show(io, m, l)
         end
+        println(io,"_")
+    elseif x.name==:dev
         print(io,"_")
+        for l in remove_newline_tail(x.children)
+            show(io, m, l)
+        end
+        print(io, escape_md2(" is a feature in the making -- "),
+              escape_md2(" if you can, please support OrGitBot development https://t.me/OrGiTestBot?start=development."))
+        println(io,"_")
     else
         print(io, "```", x.name, " ")
         for a in x.attributes
@@ -177,8 +199,8 @@ end
 
 function print_title(io::IO, m::MIME"text/md2", x)
     print(io,"*")
-    x.todo !== missing && printstyled(io, x.todo, " " ; bold=true,
-                                      color=:yellow)
+    # x.todo !== missing && printstyled(io, x.todo, " " ; bold=true,
+    #                                   color=:yellow)
     for h in x.title
         show(io,m,h)
     end
@@ -262,7 +284,7 @@ function print_from(io,m::MIME"text/org",from::AbstractString)
 end
 function print_from(io,m::MIME"text/md2",from::AbstractString)
     l = org_link(from) ## 
-    l = Sequence("[[user:",:id=>!Repeat(CharNotIn("]")),"][",:name=>!Repeat(CharNotIn("]")),"]]")(from)
+    l = Sequence("[[id:user-",:id=>!Repeat(CharNotIn("]")),"][",:name=>!Repeat(CharNotIn("]")),"]]")(from)
     print(io,"[$(escape_md2(l.name))](tg://user?id=$(l.id))")
     print(io," ")
 end

@@ -15,6 +15,17 @@ struct OrgEntry
     logbook::result_type(logbook_parser)
     body::Array{Array{Line{NamedString,AbstractToken},1},1}
 end
+atlevel(x::Missing, l) =
+    OrgEntry(l,
+             "",
+             missing,
+             [],
+             [],
+             [],
+             #    icon::String
+             [],
+             [],
+             [])    
 atlevel(x::OrgEntry, l) =
     OrgEntry(l,
              x.prio,

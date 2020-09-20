@@ -15,17 +15,49 @@ struct OrgEntry
     logbook::result_type(logbook_parser)
     body::Array{Array{Line{NamedString,AbstractToken},1},1}
 end
+
+OrgEntry(x::OrgEntry;
+         level=x.level,
+         prio=x.prio,
+         todo=x.todo,
+         title=x.title,
+         tags=x.tags,
+         planning=x.planning,
+         properties=x.properties,
+         logbook=x.logbook,
+         body=x.body) =
+             OrgEntry(level,
+                      prio,
+                      todo,
+                      title,
+                      tags,
+                      planning,
+                      properties,
+                      logbook,
+                      body)
+
+OrgEntry(;level=0,
+         prio = "",
+         todo = missing,
+         title = [],
+         tags = [],
+         planning = [],
+         properties = [],
+         logbook = [],
+         body = []) =
+             OrgEntry(level,
+                      prio,
+                      todo,
+                      (@show title isa AbstractString) ? parse(content,title) : title,
+                      tags,
+                      planning,
+                      properties,
+                      logbook,
+                      (@show body isa AbstractString) ? parse(body_parser,body) : body)
+
+         
 atlevel(x::Missing, l) =
-    OrgEntry(l,
-             "",
-             missing,
-             [],
-             [],
-             [],
-             #    icon::String
-             [],
-             [],
-             [])    
+    OrgEntry(level=l)
 atlevel(x::OrgEntry, l) =
     OrgEntry(l,
              x.prio,

@@ -56,7 +56,7 @@ function Base.show(io::IO, m::MIME, x::OrgEntry)
         print_title(io,m,x)
     end
     print_tags(io,m,x.tags)
-    println(io)
+    (!isempty(x.title) || !isempty(x.tags) || x.level>0) && println(io)
     print_from(io,m,_getindex(x.properties,:FROM,nothing))
     print_planning(io,m,x.planning)
     if verbose

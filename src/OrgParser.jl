@@ -258,4 +258,68 @@ Base.copy(x::OrgEntry) =
 
 include("show.jl")
 include("properties.jl")
+
+export substitute
+
+substitute(x; kw...) =
+    substitute(x, Dict(kw...)) # SubTrie(Tries.path(x), substitute(x.value; kw...))
+
+function substitute(x::AbstractTrie{Int,OrgEntry}, dkw)
+    id = get(dkw, :id, nothing)
+    x_ = substitute(get(x), dkw)
+    if id !== nothing
+        x_[:ID] = "$id"
+        delete!(dkw, :id)
+    end
+    Trie(x_,
+         Dict{Int,Trie{Int,OrgEntry}}(
+             ( k => substitute(v, dkw)
+               for (k,v) in nodes(x) )...
+         ))
+end
+
+function substitute(x::OrgEntry; id, kw...)
+    x_ = substitute(x,Dict(kw...))
+    x_[:ID] = id
+    x_
+end
+
+function substitute(x::OrgEntry, kw::Dict)
+    OrgEntry(x;
+             title=substitute(x.title, kw),
+             body=substitute(x.body, kw))
+end
+
+function substitute(x::Vector, kw)
+    eltype(x)[ substitute(e, kw) for e in x ]
+end
+
+
+substitute(x::NamedString, kw) =
+    x
+
+substitute(x::LinePrefix, kw) =
+    LinePrefix(substitute(x.prefix,kw))
+
+function substitute(x::TokenPair, kw)
+    if haskey(kw,x.key)
+        error()
+    else
+        x
+    end
+end
+
+function substitute(x::Line, kw)
+    Line(substitute(x.prefix, kw),
+         substitute(x.tokens, kw) )
+end
+
+function substitute(x::Token, kw)
+    if haskey(kw,variable(x))
+        Token(variable(x), kw[variable(x)])
+    else
+        x
+    end
+end
+
 end # module

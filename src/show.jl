@@ -1,3 +1,17 @@
+"""
+    Base.show(x::Trie)
+    Base.show(x::SubTrie)
+
+Display `x` with `AbstractTrees.print_tree`.
+"""
+function Base.show(io::IO, mime::Union{MIME"text/org",MIME"text/md2"}, x::AbstractTrie{Int,OrgEntry})
+    show(io, mime, get(x))
+    for c in children(x)
+        show(io, mime, c)
+    end
+end
+
+
 function Base.show(io::IO, m::MIME"text/org", x::AbstractToken)
     if variable(x) in [:literal, :delimiter, :whitespace, :quote, :number, :unknown,:list]
         print(io, value(x))
@@ -29,7 +43,9 @@ function Base.show(io::IO, m::MIME"text/org", x::CombinedParserTools.Tokens.Node
             print(io, variable(a),"=",value(a)," ")
         end
         println(io)
-        show(io, m, x.children)
+        for c in x.children
+            show(io, m, c)
+        end
         println(io, "#+end_", x.name)
     end
 end
@@ -48,12 +64,17 @@ remove_newline_tail(x) =
     end
         
 
+Base.show(io::IO, m::MIME"text/plain", x::OrgEntry) =
+    print_org(io,m,x)
+Base.show(io::IO, m::MIME, x::OrgEntry) =
+    print_org(io,m,x)
 
-function Base.show(io::IO, m::MIME, x::OrgEntry)
+
+function print_org(io::IO, m::MIME, x::OrgEntry; kw...)
     compact = get(io, :compact, false)
     verbose = get(io, :verbose, false)
     if get(io, :headline, true) && !isempty(x.title)
-        print_title(io,m,x)
+        print_title(io,m,x; kw...)
     end
     print_tags(io,m,x.tags)
     (!isempty(x.title) || !isempty(x.tags) || x.level>0) && println(io)
@@ -63,8 +84,14 @@ function Base.show(io::IO, m::MIME, x::OrgEntry)
         print_properties(io,m,x)
         print_logbook(io,m,x.logbook)
     end
-    if !compact
-        show(io,m, x.body)
+    !compact && print_body(io,m,x)
+end
+
+function print_body(io::IO, m::MIME, x::OrgEntry)
+    for p in x.body
+        for l in p
+            print_line(io,m, l)
+        end
     end
 end
 
@@ -72,16 +99,21 @@ Base.show(io::IO, x::OrgEntry) =
     show(io, MIME("text/org"), x)
 
 
-
-function Base.show(io::IO, m::MIME, x::AbstractTrie{Int,OrgEntry})
+function Base.show(io::IO, x::AbstractTrie{Int,OrgEntry})
     x=relevel(x)
-    show(io, m, get(x))
+    show(io, get(x))
     for c in children(x)
-        show(io, m, c)
+        show(io, c)
     end
 end
 
-function Base.show(io::IO, m::MIME, x::Line{NamedString,LineContent})
+Base.show(io::IO, m::MIME"text/org", x::Line{NamedString,LineContent}) =
+    print_line(io, m, x)
+
+Base.show(io::IO, m::MIME"text/md2", x::Line{NamedString,LineContent}) =
+    print_line(io, m, x)
+
+function print_line(io::IO, m::MIME, x::Line{NamedString,LineContent})
     for c in x.prefix
         show(io, m, c)
     end
@@ -109,7 +141,7 @@ function AbstractTrees.printnode(io::IO, x::OrgEntry)
     print_title(io,MIME("text/org"),x,-1)
     println(io)
     print_planning(io,MIME("text/org"),x.planning)
-    show(io,MIME("text/org"), x.body)    ##print(io,"1")
+    print_body(io,MIME("text/org"), x)    ##print(io,"1")
 end
 
 
@@ -154,6 +186,9 @@ end
 # end
 
 
+print_title(io::IO, m::MIME"text/plain", x, level=x.level) =
+    print_title(io, MIME("text/org"), x, level)
+
 function print_title(io::IO, m::MIME"text/org", x, level=x.level)
     if level==0
         x.todo !== missing && println(io, "#+KEYWORD: ",x.todo)
@@ -168,15 +203,15 @@ function print_title(io::IO, m::MIME"text/org", x, level=x.level)
     end
 end
 
-function print_properties(io::IO, m::MIME"text/org", x)
+function print_properties(io::IO, m::MIME, x)
     isempty(x.properties) && return
-    if x.level>0
+    if x.level>0 && ! isempty(x.properties)
         println(io,
-              ":PROPERTIES:\n",
-              join([ ":" * string(kv.first) * ": " * string(kv.second)
-                     for kv in x.properties],"\n"),
-              "\n:END:"
-              )
+                ":PROPERTIES:\n" *
+                join([ ":" * string(kv.first) * ": " * string(kv.second)
+                       for kv in x.properties],"\n"),
+                "\n:END:"
+                )
     else
         for kv in x.properties
             println(io, "#+", string(kv.first), ": ", string(kv.second))
@@ -184,7 +219,7 @@ function print_properties(io::IO, m::MIME"text/org", x)
     end
 end
 
-function print_logbook(io::IO, m::MIME"text/org", x)
+function print_logbook(io::IO, m::MIME, x)
     isempty(x) && return
     println(io,
           ":LOGBOOK:\n",
@@ -194,12 +229,12 @@ function print_logbook(io::IO, m::MIME"text/org", x)
           )
 end
 
-function print_tags(io::IO, m::MIME"text/org", x)
+function print_tags(io::IO, m::MIME, x)
     isempty(x) && return
     printstyled(io, " :" * join(x, ":") *":";bold=true,color=:yellow)
 end
 
-function print_planning(io::IO, m::MIME"text/org", x)
+function print_planning(io::IO, m::MIME, x)
     isempty(x) && return
     for t in x
         println(io, t.first,": ", 
@@ -209,7 +244,7 @@ end
 
 
 print_from(io,m,from::Nothing) = nothing
-function print_from(io,m::MIME"text/org",from::AbstractString)
+function print_from(io,m::MIME,from::AbstractString)
 end
 
 

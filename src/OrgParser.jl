@@ -48,12 +48,12 @@ OrgEntry(;level=0,
              OrgEntry(level,
                       prio,
                       todo,
-                      (@show title isa AbstractString) ? parse(content,title) : title,
+                      (title isa AbstractString) ? parse(content,title) : title,
                       tags,
                       planning,
                       properties,
                       logbook,
-                      (@show body isa AbstractString) ? parse(body_parser,body) : body)
+                      (body isa AbstractString) ? parse(body_parser,body) : body)
 
          
 atlevel(x::Missing, l) =
@@ -69,6 +69,17 @@ atlevel(x::OrgEntry, l) =
              x.properties,
              x.logbook,
              x.body)    
+
+function relevel(x::SubTrie{Int,OrgEntry}, l=0)
+    SubTrie(Tries.path(x), x.value)
+end
+function relevel(x::Trie{Int,OrgEntry}, l=0)
+    r = Trie{Int,OrgEntry}(atlevel(get(x),l))
+    for (k,v) in nodes(x)
+        nodes(r)[k] = relevel(v,l+1)
+    end
+    r
+end
 
 todo_icons = Dict{Symbol, String}(
     :MESSAGE => "fas:fa-file-alt",
@@ -173,17 +184,6 @@ function org(todo=collect(string.(keys(todo_icons))))
       entry       = entry )
 end 
 
-
-function relevel(x::SubTrie{Int,OrgEntry}, l=0)
-    SubTrie(Tries.path(x), x.value)
-end
-function relevel(x::Trie{Int,OrgEntry}, l=0)
-    r = Trie{Int,OrgEntry}(atlevel(get(x),l))
-    for (k,v) in nodes(x)
-        nodes(r)[k] = relevel(v,l+1)
-    end
-    r
-end
 
 
 todo_keywords=collect(string.(keys(todo_icons)))

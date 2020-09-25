@@ -185,63 +185,61 @@ function org(todo=collect(string.(keys(todo_icons))))
 end 
 
 
-
-todo_keywords=collect(string.(keys(todo_icons)))
 export orgparser
-orgparser = after(header) do head
-    todo = if !( haskey(head, :todo_keywords) )
-        todo_keywords
-    else
-        [ replace(kw, r"\(.*\)$"=>"")
-          for kw in [head.todo_keywords.todo..., head.todo_keywords.done...]
-          ]
-    end
-    props = get(head,:properties,Pair{Symbol,String}[])
-    title_tags = Sequence(
-        :title => Lazy(content),
-        :tags => Optional(
-            Sequence(
-                2,
-                whitespace_horizontal,
-                tags)),
-        AtEnd())
-
-    tt = title_tags(_getindex(props,:TITLE,""))
-    _delete!(props,:TITLE)
-    kw = _getindex(props,:KEYWORD,missing)
-    _delete!(props,:KEYWORD)
-    #readline()
-    map(Repeat(org(todo).entry)) do hs
-        ## head,v
-        t = Trie{Int,OrgEntry}(
-            OrgEntry(
-                0,
-                "B",
-                kw === missing ? missing : Symbol(kw),
-                tt.title,
-                tt.tags,
-                get(head,:planning,[]),
-                props,
-                [],
-                (vcat(get(head,:body,[[]])...)))
-        )
-        path = []
-        ##st = subtrie!(t,fskey...)
-        for o in hs
-            #@show o.level, o.order, path
-            !isempty(path) && ( path=path[1:min(end,o.second.level-1)] )
-            push!(path, o.first)
-            t[path...] = o.second
+orgparser(; todo_keywords=collect(string.(keys(todo_icons)))) =
+    after(header) do head
+        todo = if !( haskey(head, :todo_keywords) )
+            todo_keywords
+        else
+            [ replace(kw, r"\(.*\)$"=>"")
+              for kw in [head.todo_keywords.todo..., head.todo_keywords.done...]
+              ]
         end
-        t
+        props = get(head,:properties,Pair{Symbol,String}[])
+        title_tags = Sequence(
+            :title => Lazy(content),
+            :tags => Optional(
+                Sequence(
+                    2,
+                    whitespace_horizontal,
+                    tags)),
+            AtEnd())
+        tt = title_tags(_getindex(props,:TITLE,""))
+        _delete!(props,:TITLE)
+        kw = _getindex(props,:KEYWORD,missing)
+        _delete!(props,:KEYWORD)
+        #readline()
+        map(Repeat(org(todo).entry)) do hs
+            ## head,v
+            t = Trie{Int,OrgEntry}(
+                OrgEntry(
+                    0,
+                    "B",
+                    kw === missing ? missing : Symbol(kw),
+                    tt.title,
+                    tt.tags,
+                    get(head,:planning,[]),
+                    props,
+                    [],
+                    (vcat(get(head,:body,[[]])...)))
+            )
+            path = []
+            ##st = subtrie!(t,fskey...)
+            for o in hs
+                #@show o.level, o.order, path
+                !isempty(path) && ( path=path[1:min(end,o.second.level-1)] )
+                push!(path, o.first)
+                t[path...] = o.second
+            end
+            t
+        end
     end
-end
 
 
     
 
-read(x::String) =
-    orgparser(Base.read(x,String))
+read(x::String;a...) =
+    orgparser(;a...)(Base.read(x,String))
 
 
 

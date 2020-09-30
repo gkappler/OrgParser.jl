@@ -154,9 +154,9 @@ function org(todo=collect(string.(keys(todo_icons))))
         :tags => Optional(
             Sequence(
                 2,
-                whitespace_horizontal,
+                whitespace_maybe,
                 tags)),
-        indentation, newline
+        indentation, lineend
     )
     entry    = map(
         Sequence(

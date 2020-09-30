@@ -1,6 +1,6 @@
 using CombinedParsers
 using CombinedParsers.Regexp
-import CombinedParsers.Regexp: whitespace_maybe, whitespace_horizontal, word, inline, newline
+import CombinedParsers.Regexp: whitespace_maybe, whitespace_horizontal, word, inline, lineend
 
 using CombinedParserTools
 import CombinedParserTools: enum_label
@@ -10,7 +10,7 @@ import CombinedParserTools.Tokens: delimiter
 number = !!re"[1-9][0-9]*"
 whitespace = whitespace_horizontal
 indentation = whitespace_maybe
-emptyline = !!(whitespace_horizontal*newline)
+emptyline = !!(whitespace_maybe*lineend)
 ############################################################
 ## Org Mode Tuple Types 
 
@@ -98,7 +98,7 @@ pname = !re"[^:]+"
     # 3
     pname, ":", whitespace,
     # 6 
-    !inline, newline) do v
+    !inline, lineend) do v
         Symbol(v[3])=>(v[6]::String)
     end
 
@@ -106,7 +106,7 @@ pname = !re"[^:]+"
 global_property = Sequence(
     whitespace_maybe,"#+",
     pname, ":", whitespace,
-    !inline, newline) do v
+    !inline, lineend) do v
         Symbol(v[3])=>(v[6]::String)
     end
 
@@ -131,7 +131,7 @@ end
     :start => org_ts_regexp_both,
     :stop => Optional(Sequence(2,"--",org_ts_regexp_both)),
     :duration => Optional(Sequence(2,re" * => *",map(minutes,join(Repeat(TextParse.Numeric(Int)),":")))),
-    newline;
+    lineend;
 ))
 
 noheadline = re"(?:\*+[^* \n\t][^\n]*|[^\n*][^\n]*|)"
@@ -140,9 +140,9 @@ noheadline = re"(?:\*+[^* \n\t][^\n]*|[^\n*][^\n]*|)"
 properties_parser =
     Sequence(
         5,
-        indentation,re":PROPERTIES:"i, indentation, newline,
+        indentation,re":PROPERTIES:"i, indentation, lineend,
         Repeat(property),
-        indentation,re":END:"i, indentation, newline)
+        indentation,re":END:"i, indentation, lineend)
 link=link_label = !!re"[^][]+"
 @with_names blink_type = 
     lowersymbol |> 
@@ -166,7 +166,7 @@ link=link_label = !!re"[^][]+"
                      !!re"[^][ \t\n\()<>]+",
                      !!Either(re"\([[:word:]0-9_]+\)",
                               re"[^[:punct:] \t\n]|/"),
-                     newline),
+                     lineend),
                  "")) do v
                          Token(v[2], v[4])
                      end
@@ -200,13 +200,10 @@ content = Repeat(
 
 @with_names content_line = Sequence(
     !!re"[ \t]*", 
-    content, !newline) do v
+    content, !lineend) do v
         Line(NamedString[NamedString(:whitespace,v[1])], v[2], v[3])
     end;
 
-content_line("hello\n")
-
-result_type(content_line)
 
 comm_hash = !re"#[^+]"
 
@@ -219,7 +216,7 @@ comm_hash = !re"#[^+]"
     NamedString(:comment,x[1]*x[2]*x[3])
     end,
     ## :tokens =>
-    content, !newline) do v
+    content, !lineend) do v
         Line(NamedString[v[1]], v[2], v[3])
     end
 
@@ -232,7 +229,7 @@ list_item =
     # :indent =>
     list_item,
     # :tokens =>
-    content, !newline) do v
+    content, !lineend) do v
         Line(NamedString[v[1]], v[2], v[3])
     end;
 
@@ -258,11 +255,11 @@ wrap_line(v::Vector{Line{NamedString,T}},block_indent::NamedString...) where T =
         # Paragraph{Token,LineContent},
         indentation,":",
         # 3
-        drawer_name,":",indentation, newline,
+        drawer_name,":",indentation, lineend,
         # 7 
         Repeat_until(line_parser,indentation*":END:"),
         # Paragraph{Token,LineContent},
-        indentation, newline)) do v
+        indentation, lineend)) do v
             as_paragraph(
                 Node(:drawer,
                      Token[ Token(:whitespace, v[1]),
@@ -274,11 +271,12 @@ wrap_line(v::Vector{Line{NamedString,T}},block_indent::NamedString...) where T =
 @with_names logbook_parser = Sequence(
     5,
     #Vector{String},
-    indentation,re":LOGBOOK:"i,indentation, newline,
+    indentation,re":LOGBOOK:"i,indentation, lineend,
     # 5
     Repeat_until(Either(clockentry, line_parser),indentation*":END:"),
-    indentation, newline)
+    indentation, lineend)
 
+import CombinedParsers.Regexp: lineend
 @with_names planning_parser = 
     Sequence(#Pair{Symbol,String},
              Sequence(
@@ -288,7 +286,7 @@ wrap_line(v::Vector{Line{NamedString,T}},block_indent::NamedString...) where T =
                      caseless(Either("CLOSED","DEADLINE","SCHEDULED","SENT"))),
                  ":"
              ), re"[ \t\n\r]*",
-             org_ts_regexp_both, re"[ \t\n\r]*"
+             org_ts_regexp_both, Repeat(lineend)
              ) do v
     Symbol(v[1])=>v[3]
     end
@@ -339,7 +337,7 @@ as_paragraph(x) =
         re"#\+begin_"i,
         # 3
         !!drawer_name, Optional(Sequence(2,whitespace_horizontal, attributes)),
-        indentation, newline),
+        indentation, lineend),
     Vector{Line{NamedString,LineContent}}) do prefix
         nam = prefix[3]
         map(Repeat_until(
@@ -348,7 +346,7 @@ as_paragraph(x) =
                 indentation,
                 re"#\+end_"i,
                 nam,
-                indentation, newline))
+                indentation, lineend))
             ) do v
                 as_paragraph(Node(nam, prefix[4], v))
             end
@@ -402,7 +400,7 @@ paragraphs(blocks, line_parsers) =
 blocks = [named, block, drawer];
 
 
-body_parser = # tok(Regex(rep(noheadline*newline)),
+body_parser = # tok(Regex(rep(noheadline*lineend)),
            ## collect not not-headlines
     paragraphs([named, block, drawer],
                line_parsers )
@@ -414,7 +412,7 @@ todo_def  = Sequence(
     re"#\+TODO:", whitespace_maybe,
     :todo => join(keyword, re" +"),
     :done => Optional(Sequence(2,re" *\| *", join(keyword, re" +"))),
-    newline)
+    lineend)
 
 WithFirst(first::Symbol, second) =
     map(with_name(first,second)) do v

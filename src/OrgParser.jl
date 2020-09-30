@@ -264,6 +264,24 @@ export substitute
 substitute(x; kw...) =
     substitute(x, Dict(kw...)) # SubTrie(Tries.path(x), substitute(x.value; kw...))
 
+substitute(::Missing, a...) = missing
+
+function substitute(x::Symbol, kw)
+    if haskey(kw,x)
+        Symbol(kw[x])
+    else
+        x
+    end
+end
+
+function substitute(x::Vector, kw)
+    eltype(x)[ substitute(e, kw) for e in x ]
+end
+
+
+substitute(x::NamedString, kw) =
+    x
+
 function substitute(x::AbstractTrie{Int,OrgEntry}, dkw)
     id = get(dkw, :id, nothing)
     x_ = substitute(get(x), dkw)
@@ -287,23 +305,21 @@ end
 function substitute(x::OrgEntry, kw::Dict)
     OrgEntry(x;
              title=substitute(x.title, kw),
+             tags=title=substitute(x.tags, kw),
              body=substitute(x.body, kw))
 end
 
-function substitute(x::Vector, kw)
-    eltype(x)[ substitute(e, kw) for e in x ]
-end
-
-
-substitute(x::NamedString, kw) =
-    x
 
 substitute(x::LinePrefix, kw) =
     LinePrefix(substitute(x.prefix,kw))
 
+function substitute(x::Node{Token, Line{NamedString, LineContent}}, text::String)
+    Node(x.name, x.attributes, body_parser(text))
+end
+
 function substitute(x::TokenPair, kw)
     if haskey(kw,x.key)
-        error()
+        TokenPair(x.key, substitute(x.value, kw[x.key]))
     else
         x
     end

@@ -361,9 +361,9 @@ as_paragraph(x) =
         # Paragraph{Token,LineContent},
         indentation,
         re"#\+name:"i, indentation,
-        !!inline, newline,
+        map(Symbol,!inline), lineend,
         block)) do v
-            [ Line(NamedString[],LineContent[TokenPair(NamedString(:name,v[4]),v[6])]) ]
+            [ Line(NamedString[],LineContent[TokenPair(v[4],v[6])]) ]
         end
 
 

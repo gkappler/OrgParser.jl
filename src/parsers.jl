@@ -283,9 +283,9 @@ import CombinedParsers.Regexp: lineend
                  2,
                  indentation,
                  map(lowersymbol,
-                     caseless(Either("CLOSED","DEADLINE","SCHEDULED","SENT"))),
+                     caseless(Either("CLOSED","DEADLINE","SCHEDULED","SENT","CREATED"))),
                  ":"
-             ), re"[ \t\n\r]*",
+             ), whitespace_maybe,
              org_ts_regexp_both, Repeat(lineend)
              ) do v
     Symbol(v[1])=>v[3]

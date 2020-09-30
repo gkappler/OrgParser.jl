@@ -24,7 +24,7 @@ end
 
 function Base.show(io::IO, m::MIME"text/org", x::TokenPair)
     print(io, "#+NAME: ")
-    show(io, x.key)
+    print(io, x.key)
     println(io)
     show(io, m, x.value)
 end
@@ -49,20 +49,7 @@ function Base.show(io::IO, m::MIME"text/org", x::CombinedParserTools.Tokens.Node
         println(io, "#+end_", x.name)
     end
 end
-
-remove_newline_tail(x) =
-    if isempty(x)
-        x
-    elseif isempty(x[end].tokens)
-        x
-    elseif value(x[end].tokens[end])=="\n"
-        remove_newline_tail([
-            x[1:end-1]...,
-            Line(x[end].prefix, x[end].tokens[1:end-1] )])
-    else
-        x
-    end
-        
+     
 
 Base.show(io::IO, m::MIME"text/plain", x::OrgEntry) =
     print_org(io,m,x)
@@ -73,11 +60,10 @@ Base.show(io::IO, m::MIME, x::OrgEntry) =
 function print_org(io::IO, m::MIME, x::OrgEntry; kw...)
     compact = get(io, :compact, false)
     verbose = get(io, :verbose, false)
-    if get(io, :headline, true) && !isempty(x.title)
+    if get(io, :headline, true)
         print_title(io,m,x; kw...)
     end
-    print_tags(io,m,x.tags)
-    (!isempty(x.title) || !isempty(x.tags) || x.level>0) && println(io)
+    print_tags(io,m,x)
     print_from(io,m,_getindex(x.properties,:FROM,nothing))
     print_planning(io,m,x.planning)
     if verbose
@@ -85,6 +71,19 @@ function print_org(io::IO, m::MIME, x::OrgEntry; kw...)
         print_logbook(io,m,x.logbook)
     end
     !compact && print_body(io,m,x)
+end
+
+
+function print_body(io::IO, m::MIME, x::Vector{<:Line})
+    for l in x
+        print_line(io,m, l)
+    end
+end
+
+function print_body(io::IO, m::MIME, x::Vector{<:Vector})
+    for p in x
+        print_body(io,m, p)
+    end
 end
 
 function print_body(io::IO, m::MIME, x::OrgEntry)
@@ -117,9 +116,13 @@ function print_line(io::IO, m::MIME, x::Line{NamedString,LineContent})
     for c in x.prefix
         show(io, m, c)
     end
-    for c in x.tokens
-        show(io, m, c)
+    n = lastindex(x.tokens)
+    for (i,c) in enumerate(x.tokens)
+        if i < n || !isa(c, Token) || value(c)!="\n"
+            show(io, m, c)
+        end
     end
+    println(io)
 end
 
 function Base.show(io::IO, m::MIME, x::Body{NamedString,LineContent})
@@ -192,7 +195,7 @@ print_title(io::IO, m::MIME"text/plain", x, level=x.level) =
 function print_title(io::IO, m::MIME"text/org", x, level=x.level)
     if level==0
         x.todo !== missing && println(io, "#+KEYWORD: ",x.todo)
-        print(io,"#+TITLE: ")
+        !isempty(x.title) && print(io,"#+TITLE: ")
     else
         level>0 && print(io,repeat('*',level)," ")
         x.todo !== missing && printstyled(io, x.todo, " " ; bold=true,
@@ -230,8 +233,8 @@ function print_logbook(io::IO, m::MIME, x)
 end
 
 function print_tags(io::IO, m::MIME, x)
-    isempty(x) && return
-    printstyled(io, " :" * join(x, ":") *":";bold=true,color=:yellow)
+    !isempty(x.tags) && printstyled(io, " :" * join(x.tags, ":") *":";bold=true,color=:yellow)
+    (!isempty(x.title) || !isempty(x.tags) || x.level>0) && println(io)
 end
 
 function print_planning(io::IO, m::MIME, x)

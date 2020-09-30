@@ -191,6 +191,9 @@ link=link_label = !!re"[^][]+"
 
 content = Repeat(
     Either{LineContent}(
+        map(!!CombinedParserTools.url()) do u
+        Token(:href,u) ## todo: Node?
+        end,
         org_link,
         org_radio_target,
         org_macro,

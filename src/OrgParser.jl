@@ -48,12 +48,12 @@ OrgEntry(;level=0,
              OrgEntry(level,
                       prio,
                       todo,
-                      (title isa AbstractString) ? parse(content,title) : title,
-                      tags,
-                      planning,
-                      properties,
-                      logbook,
-                      (body isa AbstractString) ? parse(body_parser,body) : body)
+                      (title isa AbstractString) ? parse(content,title) : copy(title),
+                      copy(tags),
+                      copy(planning),
+                      copy(properties),
+                      copy(logbook),
+                      (body isa AbstractString) ? parse(body_parser,body) : copy(body))
 
          
 atlevel(x::Missing, l) =

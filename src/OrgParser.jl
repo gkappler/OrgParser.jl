@@ -317,7 +317,11 @@ function substitute(x::Node{Token, Line{NamedString, LineContent}}, text::String
     Node(x.name, x.attributes, body_parser(text))
 end
 
-function substitute(x::TokenPair, kw)
+function substitute(x::Node{Token, Vector{Line{NamedString, LineContent}}}, text::String)
+    Node(x.name, x.attributes, body_parser(text))
+end
+
+function substitute(x::TokenPair, kw::Dict)
     if haskey(kw,x.key)
         TokenPair(x.key, substitute(x.value, kw[x.key]))
     else

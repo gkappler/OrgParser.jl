@@ -44,14 +44,15 @@ OrgEntry(;level=0,
          planning = [],
          properties = [],
          logbook = [],
-         body = []) =
+         body = [],
+         kw...) =
              OrgEntry(level,
                       prio,
                       todo,
                       (title isa AbstractString) ? parse(content,title) : copy(title),
                       copy(tags),
                       copy(planning),
-                      copy(properties),
+                      vcat(properties, Pair{Symbol,String}[filter(k->!ismissing(k.second),kw)...]),
                       copy(logbook),
                       (body isa AbstractString) ? parse(body_parser,body) : copy(body))
 

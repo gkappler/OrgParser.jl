@@ -60,7 +60,6 @@ emptyline = !!(whitespace_maybe*lineend)
 
 import CombinedParserTools.Tokens: tokenstring
 
-Link(x::Pair) = Token(Symbol(x.first), x.second)
 
 lowersymbol(v) = lowercase(v)::String
 
@@ -136,6 +135,15 @@ end
 
 noheadline = re"(?:\*+[^* \n\t][^\n]*|[^\n*][^\n]*|)"
 
+struct Link{L,D} <: AbstractToken
+    link::L
+    description::D
+end
+Link(x::Pair) = Link(x.first, x.second)
+import CombinedParserTools.Tokens: variable, value
+
+variable(x::Link) = x.link
+value(x::Link) = x.description
 
 properties_parser =
     Sequence(
@@ -143,7 +151,26 @@ properties_parser =
         indentation,re":PROPERTIES:"i, indentation, lineend,
         Repeat(property),
         indentation,re":END:"i, indentation, lineend)
-link=link_label = !!re"[^][]+"
+
+export ID
+"""
+For lookup, methods `id` and `pid` must return `::ID`.
+"""
+struct ID; id::String; end
+Base.hash(x::ID, a...) = hash(x.id, a...)
+import Base: (==)
+(==)(x::ID, y::ID) = x.id == y.id
+Base.string(x::ID) = x.id
+Base.show(io::IO, x::ID) = print(io,x.id)
+
+link_label = !!re"[^][]+"
+link =
+    Either(
+        url(blacklist=re"[^][\v\h]"),
+        map(ID,Sequence(2,caseless("id:"), !!re"[^][]+")),
+        !!re"[^][]+"
+    )
+
 @with_names blink_type = 
     lowersymbol |> 
     !re"(bibtex|cite(?:ay|np|[afy])?|d(?:epends|o(?:cview|i))|elisp|f(?:ile(?:\+(?:(?:emac|sy)s))?|tp)|h(?:elp|ttps?)|i(?:d|n(?:clude|fo))|mailto|n(?:ews|otmuch(?:-search)?)|p|shell|w3m|zotero)"

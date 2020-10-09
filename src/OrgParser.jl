@@ -280,6 +280,35 @@ function substitute(x::Vector, kw)
 end
 
 
+function substitute(x::Link, kw)
+    x
+end
+
+function substitute(x::Link{String,String}, kw)
+    k = Symbol(variable(x))
+    if haskey(kw,k)
+        Link(variable(x), kw[k])
+    else
+        x
+    end
+end
+
+function substitute(x::TokenPair, kw::Dict)
+    if haskey(kw,x.key)
+        TokenPair(x.key, substitute(x.value, kw[x.key]))
+    else
+        x
+    end
+end
+
+function substitute(x::Token, kw)
+    if haskey(kw,variable(x))
+        Token(variable(x), kw[variable(x)])
+    else
+        x
+    end
+end
+
 substitute(x::NamedString, kw) =
     x
 
@@ -304,7 +333,9 @@ function substitute(x::OrgEntry; id, kw...)
 end
 
 function substitute(x::OrgEntry, kw::Dict)
+    todo = pop!(kw, :todo, x.todo)
     OrgEntry(x;
+             todo = todo,
              title=substitute(x.title, kw),
              tags=title=substitute(x.tags, kw),
              body=substitute(x.body, kw))
@@ -322,25 +353,9 @@ function substitute(x::Node{Token, Vector{Line{NamedString, LineContent}}}, text
     Node(x.name, x.attributes, body_parser(text))
 end
 
-function substitute(x::TokenPair, kw::Dict)
-    if haskey(kw,x.key)
-        TokenPair(x.key, substitute(x.value, kw[x.key]))
-    else
-        x
-    end
-end
-
 function substitute(x::Line, kw)
     Line(substitute(x.prefix, kw),
          substitute(x.tokens, kw) )
-end
-
-function substitute(x::Token, kw)
-    if haskey(kw,variable(x))
-        Token(variable(x), kw[variable(x)])
-    else
-        x
-    end
 end
 
 end # module

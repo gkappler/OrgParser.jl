@@ -161,7 +161,7 @@ Base.hash(x::ID, a...) = hash(x.id, a...)
 import Base: (==)
 (==)(x::ID, y::ID) = x.id == y.id
 Base.string(x::ID) = x.id
-Base.show(io::IO, x::ID) = print(io,x.id)
+Base.show(io::IO, x::ID) = print(io,"id:",x.id)
 
 link_label = !!re"[^][]+"
 link =
@@ -195,7 +195,7 @@ link =
                               re"[^[:punct:] \t\n]|/"),
                      lineend),
                  "")) do v
-                         Token(v[2], v[4])
+                         Link(v[2], v[4])
                      end
 
 

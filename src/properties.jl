@@ -6,6 +6,14 @@ body_fields(o) = [ t.name => t.value
                 for t in l.tokens ## trycatch? assumes all lines!!!
                 if t isa Token && !(t.name in [:literal, :delimiter])  ]
 
+
+function _haskey(k::K, x::Vector{<:Pair{K}}) where K
+    for e in x
+        e.first == k && return true
+    end
+    false
+end
+
 function _getindex(x::Vector{<:AbstractToken},k::Symbol,default=nothing) 
     i=findfirst(x->variable(x)==k,x)
     i === nothing ? default : value(x[i])

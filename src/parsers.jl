@@ -104,8 +104,8 @@ pname = !re"[^:]+"
 
 global_property = Sequence(
     whitespace_maybe,"#+",
-    pname, ":", whitespace,
-    !inline, lineend) do v
+    pname, ":", whitespace_maybe,
+    Sequence(1, !inline, NegativeLookbehind(" ")), whitespace_maybe, lineend) do v
         Symbol(v[3])=>(v[6]::String)
     end
 

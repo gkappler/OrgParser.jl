@@ -287,7 +287,7 @@ end
 function substitute(x::Link{String,String}, kw)
     k = Symbol(variable(x))
     if haskey(kw,k)
-        Link(variable(x), kw[k])
+        kw[k] isa Link ? kw[k] : Link(variable(x), kw[k])
     else
         x
     end

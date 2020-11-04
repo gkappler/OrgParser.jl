@@ -152,16 +152,6 @@ properties_parser =
         Repeat(property),
         indentation,re":END:"i, indentation, lineend)
 
-export ID
-"""
-For lookup, methods `id` and `pid` must return `::ID`.
-"""
-struct ID; id::String; end
-Base.hash(x::ID, a...) = hash(x.id, a...)
-import Base: (==)
-(==)(x::ID, y::ID) = x.id == y.id
-Base.string(x::ID) = x.id
-Base.show(io::IO, x::ID) = print(io,"id:",x.id)
 
 link_label = !!re"[^][]+"
 link =

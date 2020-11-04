@@ -7,6 +7,8 @@ import CombinedParserTools: enum_label
 
 using CombinedParserTools.Tokens
 import CombinedParserTools.Tokens: delimiter
+OrgLine = Line{NamedString, LineContent}
+
 number = !!re"[1-9][0-9]*"
 whitespace = whitespace_horizontal
 indentation = whitespace_maybe
@@ -90,25 +92,6 @@ org_ts_regexp_inactive = Sequence(2,"[", org_ts_date,"]")
 org_ts_regexp_both = Either(org_ts_regexp,org_ts_regexp_inactive)
 
 
-
-pname = !re"[^:]+"
-@with_names property = Sequence(
-    indentation,re":",
-    # 3
-    pname, ":", whitespace,
-    # 6 
-    !inline, lineend) do v
-        Symbol(v[3])=>(v[6]::String)
-    end
-
-
-global_property = Sequence(
-    whitespace_maybe,"#+",
-    pname, ":", whitespace_maybe,
-    Sequence(1, !inline, NegativeLookbehind(" ")), whitespace_maybe, lineend) do v
-        Symbol(v[3])=>(v[6]::String)
-    end
-
 function minutes(x,multipliers=reverse([365,24,60,1]))
     if length(x)==0
         0
@@ -133,7 +116,31 @@ end
     lineend;
 ))
 
-noheadline = re"(?:\*+[^* \n\t][^\n]*|[^\n*][^\n]*|)"
+ts_formatf = TextParse.DateTimeToken(DateFormat("Y-mm-ddTHH:MM:SS","english"))
+
+clockentryj = Sequence(
+    indentation,":CLOCK: NamedTuple{(:start, :stop, :duration),Tuple{Dates.DateTime,Union{Missing, Dates.DateTime},Union{Missing, Int64}}}((Dates.DateTime(\"",
+    :start => ts_formatf, "\"), Dates.DateTime(\"",
+    :stop => Optional(ts_formatf), "\"), ",
+    :duration => Optional(TextParse.Numeric(Int)),"))", lineend)
+
+
+properties_parser = begin
+    pname = !re"[^:]+"
+    @with_names property = Sequence(
+        indentation,re":",
+        # 3
+        pname, ":", whitespace,
+        # 6 
+        !inline, lineend) do v
+            Symbol(v[3])=>(v[6]::String)
+        end
+    Sequence(
+        5,
+        indentation,re":PROPERTIES:"i, indentation, lineend,
+        Repeat(property),
+        indentation,re":END:"i, indentation, lineend)
+end
 
 struct Link{L,D} <: AbstractToken
     link::L
@@ -145,69 +152,59 @@ import CombinedParserTools.Tokens: variable, value
 variable(x::Link) = x.link
 value(x::Link) = x.description
 
-properties_parser =
-    Sequence(
-        5,
-        indentation,re":PROPERTIES:"i, indentation, lineend,
-        Repeat(property),
-        indentation,re":END:"i, indentation, lineend)
-
-
-link_label = !!re"[^][]+"
-link =
-    Either(
-        url(blacklist=re"[^][\v\h]"),
-        map(ID,Sequence(2,caseless("id:"), !!re"[^][]+")),
-        !!re"[^][]+"
-    )
-
-@with_names blink_type = 
-    lowersymbol |> 
-    !re"(bibtex|cite(?:ay|np|[afy])?|d(?:epends|o(?:cview|i))|elisp|f(?:ile(?:\+(?:(?:emac|sy)s))?|tp)|h(?:elp|ttps?)|i(?:d|n(?:clude|fo))|mailto|n(?:ews|otmuch(?:-search)?)|p|shell|w3m|zotero)"
-@with_names org_link =
-    Either(
-        Sequence("[[",link,']',
-                 Optional(Sequence(2,'[',link_label,']')),
-                 "]"),
-        Sequence("<",blink_type,':',
-                 Optional(!!Sequence(
-                     re"[^>\n]*",
-                     Repeat(
-                         Sequence(
-                             re"\n[ \t]*",
-                             !!re"[^> \t\n][^>\n]*")))),
-                 ">"),
-        Sequence("<",blink_type,
-                 ':',
-                 !!Sequence(
-                     !!re"[^][ \t\n\()<>]+",
-                     !!Either(re"\([[:word:]0-9_]+\)",
-                              re"[^[:punct:] \t\n]|/"),
-                     lineend),
-                 "")) do v
-                         Link(v[2], v[4])
-                     end
-
-
 ## not starting at ^ for use in splitter!
 ## org_link = emacs_re("org-any-link-re")
-        
-@with_names org_radio_target = instance(
-    Token, 
-    Sequence(2, "<<<", !re"[^<>\r\n \t]|[^<>\r\n \t][^<>\r\n]*[^<>\r\n \t]", ">>>"),
-    :id
-    #  emacs_re("org-radio-target-regexp")
-    )
+orglink = begin
+    link_label = !!re"[^][]+"
+    link =
+        Either(
+            url(blacklist=re"[^][\v\h]"),
+            map(ID,Sequence(2,caseless("id:"), !!re"[^][]+")),
+            !!re"[^][]+"
+        )
 
-@with_names org_macro = instance(
-    Token,
-    Sequence(2, "{{{", !re"[^{}\r\n \t]|[^{}\r\n \t][^{}\r\n]*[^{}\r\n \t]", "}}}"),
-    :macro
-    #  emacs_re("org-radio-target-regexp")
-    )
+    @with_names blink_type = 
+        lowersymbol |> 
+        !re"(bibtex|cite(?:ay|np|[afy])?|d(?:epends|o(?:cview|i))|elisp|f(?:ile(?:\+(?:(?:emac|sy)s))?|tp)|h(?:elp|ttps?)|i(?:d|n(?:clude|fo))|mailto|n(?:ews|otmuch(?:-search)?)|p|shell|w3m|zotero)"
+    @with_names org_link =
+        Either(
+            Sequence("[[",link,']',
+                     Optional(Sequence(2,'[',link_label,']')),
+                     "]"),
+            Sequence("<",blink_type,':',
+                     Optional(!!Sequence(
+                         re"[^>\n]*",
+                         Repeat(
+                             Sequence(
+                                 re"\n[ \t]*",
+                                 !!re"[^> \t\n][^>\n]*")))),
+                     ">"),
+            Sequence("<",blink_type,
+                     ':',
+                     !!Sequence(
+                         !!re"[^][ \t\n\()<>]+",
+                         !!Either(re"\([[:word:]0-9_]+\)",
+                                  re"[^[:punct:] \t\n]|/"),
+                         lineend),
+                     "")) do v
+                         Link(v[2], v[4])
+                     end
+end
 
-content = Repeat(
-    Either{LineContent}(
+function orgtoken()
+    @with_names org_radio_target = instance(
+        Token, 
+        Sequence(2, "<<<", !re"[^<>\r\n \t]|[^<>\r\n \t][^<>\r\n]*[^<>\r\n \t]", ">>>"),
+        :id
+        #  emacs_re("org-radio-target-regexp")
+    )
+    @with_names org_macro = instance(
+        Token,
+        Sequence(2, "{{{", !re"[^{}\r\n \t]|[^{}\r\n \t][^{}\r\n]*[^{}\r\n \t]", "}}}"),
+        :macro
+        #  emacs_re("org-radio-target-regexp")
+    )
+    orgt=Either{LineContent}(
         map(!!CombinedParserTools.url()) do u
         Token(:href,u) ## todo: Node?
         end,
@@ -215,86 +212,146 @@ content = Repeat(
         org_radio_target,
         org_macro,
         default_tokens(),
-        instance(Token,!CharNotIn("\n"),:unknown)
-    ))
+    )
+    ## todo: multiline bold/italics etc.
+    push!(orgt, open_close(:bold, orgt, "*", "*"))
+    push!(orgt, open_close(:italics, orgt, "/", "/"))
+    push!(orgt, open_close(:code, orgt, "=", "="))
+    push!(orgt, instance(Token, !CharNotIn("\n"), :unknown))
+    orgt
+end
 
-@with_names content_line = Sequence(
-    !!re"[ \t]*", 
-    content, !lineend) do v
-        Line(NamedString[NamedString(:whitespace,v[1])], v[2], v[3])
-    end;
+function line_parsers(content)
+    @with_names content_line = Sequence(
+        OrgLine,
+        !!re"[ \t]*", 
+        Repeat(content), !lineend) do v
+            OrgLine(NamedString[NamedString(:whitespace,v[1])], v[2], v[3])
+        end;
 
+    comm_hash = !re"#[^+]"
 
-comm_hash = !re"#[^+]"
-
-@with_names comment = Sequence(
-    ## :indent =>
-    Sequence(
-        indentation,
-        comm_hash,
-        Optional(whitespace)) do x
-    NamedString(:comment,x[1]*x[2]*x[3])
-    end,
-    ## :tokens =>
-    content, !lineend) do v
-        Line(NamedString[v[1]], v[2], v[3])
-    end
-
-list_item =  
+    @with_names comment = Sequence(
+        OrgLine,
+        !Sequence(
+            indentation,
+            comm_hash,
+            whitespace_maybe),
+        Repeat(content), !lineend) do v
+            OrgLine(NamedString[NamedString(:comment,v[1])],
+                    v[2], v[3])
+        end
+    
+    list_item =  
         map(!!Sequence(indentation,Either("-","+",enum_label),re"[ \t]+")) do v
             NamedString(:list, v)
         end
 
-@with_names list_line = Sequence(
-    # :indent =>
-    list_item,
-    # :tokens =>
-    content, !lineend) do v
-        Line(NamedString[v[1]], v[2], v[3])
-    end;
+    @with_names list_line = Sequence(
+        OrgLine,
+        list_item,
+        Repeat(content), !lineend) do v
+            OrgLine(NamedString[v[1]], v[2], v[3])
+        end;
+
+    line_parser = Either{OrgLine}( comment, list_line, content_line )
+
+    drawer_name = !!re"[-[:alnum:]_]+"
+
+    @with_names drawer =
+        map(
+    OrgLine,
+        Sequence(
+            indentation,":",
+            # 3
+            drawer_name,":",indentation, lineend,
+            # 7 
+            Repeat_until(line_parser,indentation*":END:"),
+            # Paragraph{Token,LineContent},
+            indentation, lineend)) do v
+                Line(
+                    NamedString[ NamedString(:whitespace, v[1]) ],
+                    LineContent[ Node(:drawer,
+                                      Token[ Token(:orgdrawer, v[3]) ],
+                                      v[7]) ])::OrgLine
+            end
+    pushfirst!(line_parser, drawer)
+
+    # Blocks
+    # Like greater blocks, pattern for blocks is:
+
+    # #+BEGIN_NAME DATA
+    # CONTENTS
+    # #+END_NAME
+    # NAME cannot contain any whitespace character.
+
+    # If NAME is “COMMENT”, it will be a “comment block”. If it is “EXAMPLE”, it will be an “example block”. If it is “EXPORT”, it will be an “export block”. If it is “SRC”, it will be a “source block”. If it is “VERSE”, it will be a “verse block”.
+
+    # DATA can contain any character but a new line. It can be ommitted, unless the block is either a “source block” or an “export block”.
 
 
-line_parsers = [ comment, list_line, content_line ];
-@syntax line_parser = Either(line_parsers...);
-result_type(line_parser)
+    # DATA can contain any character but a new line. It can be ommitted, unless the block is either a “source block” or an “export block”.
+    # In the latter case, it should be constituted of a single word.
+    # In the former case, it must follow the pattern “LANGUAGE SWITCHES ARGUMENTS”, where SWITCHES and ARGUMENTS are optional.
+    # LANGUAGE cannot contain any whitespace character.
+    # SWITCHES is made of any number of “SWITCH” patterns, separated by blank lines.
+    # A SWITCH pattern is either “-l ”FORMAT“”, where FORMAT can contain any character but a double quote and a new line, “-S” or “+S”, where S stands for a single letter.
+    # ARGUMENTS can contain any character but a new line.
+    # CONTENTS can contain any character, including new lines. Though it will only contain Org objects if the block is a verse block. Otherwise, CONTENTS will not be parsed.
+    attribute_parser =
+        with_name(
+            :attribute,
+            Sequence(
+                word, whitespace_maybe,"=", whitespace_maybe,
+                Repeat1(CharNotIn(" "))
+            ) do v
+            Token(v[1], intern(v[5]))
+            end
+        )
+
+    attributes = join(attribute_parser, whitespace_horizontal)
+
+    as_line(x) =
+        Line(NamedString[],LineContent[x])
+ 
+    @with_names block = after(
+        Sequence(
+            # 1
+            indentation, 
+            re"#\+begin_"i,
+            # 3
+            !!drawer_name, Optional(Sequence(2,whitespace_horizontal, attributes)),
+            indentation, lineend),
+        OrgLine) do prefix
+            nam = prefix[3]
+            map(Repeat_until(
+                line_parser,
+                Sequence(
+                    indentation,
+                    re"#\+end_"i,
+                    nam,
+                    indentation, lineend))
+                ) do v
+                    as_line(Node(nam, prefix[4], v))
+                end
+        end;
+    pushfirst!(line_parser, block)
 
 
-drawer_name = !!re"[-[:alnum:]_]+"
+    @with_names named =
+        map(OrgLine, Sequence(
+            indentation,
+            re"#\+name:"i, indentation,
+            map(Symbol,!inline), lineend,
+            block)) do v
+                OrgLine(NamedString[],LineContent[TokenPair(v[4],v[6])])
+            end
+    pushfirst!(line_parser, named)
 
+    atlinestart = NegativeLookahead(CombinedParsers.Regexp.at_linestart*Repeat1("*")*" ")
+    Sequence(2, atlinestart, line_parser)
+end
 
-
-wrap_line(v::Vector{Line{NamedString,T}},block_indent::NamedString...) where T =
-    Line{NamedString,T}[ Line{NamedString,T}(
-        NamedString[ block_indent..., x.prefix... ],
-        x.tokens)
-      for x in v ]
-
-@with_names drawer = map(
-    Paragraph{NamedString,LineContent},
-    Sequence(
-        # Paragraph{Token,LineContent},
-        indentation,":",
-        # 3
-        drawer_name,":",indentation, lineend,
-        # 7 
-        Repeat_until(line_parser,indentation*":END:"),
-        # Paragraph{Token,LineContent},
-        indentation, lineend)) do v
-            as_paragraph(
-                Node(:drawer,
-                     Token[ Token(:whitespace, v[1]),
-                            Token(:orgdrawer, v[3]) ],
-                     v[7]))
-        end
-
-
-@with_names logbook_parser = Sequence(
-    5,
-    #Vector{String},
-    indentation,re":LOGBOOK:"i,indentation, lineend,
-    # 5
-    Repeat_until(Either(clockentry, line_parser),indentation*":END:"),
-    indentation, lineend)
 
 import CombinedParsers.Regexp: lineend
 @with_names planning_parser = 
@@ -313,119 +370,25 @@ import CombinedParsers.Regexp: lineend
 
 
 
-# Blocks
-# Like greater blocks, pattern for blocks is:
-
-# #+BEGIN_NAME DATA
-# CONTENTS
-# #+END_NAME
-# NAME cannot contain any whitespace character.
-
-# If NAME is “COMMENT”, it will be a “comment block”. If it is “EXAMPLE”, it will be an “example block”. If it is “EXPORT”, it will be an “export block”. If it is “SRC”, it will be a “source block”. If it is “VERSE”, it will be a “verse block”.
-
-# DATA can contain any character but a new line. It can be ommitted, unless the block is either a “source block” or an “export block”.
-
-
-# DATA can contain any character but a new line. It can be ommitted, unless the block is either a “source block” or an “export block”.
-# In the latter case, it should be constituted of a single word.
-# In the former case, it must follow the pattern “LANGUAGE SWITCHES ARGUMENTS”, where SWITCHES and ARGUMENTS are optional.
-# LANGUAGE cannot contain any whitespace character.
-# SWITCHES is made of any number of “SWITCH” patterns, separated by blank lines.
-# A SWITCH pattern is either “-l ”FORMAT“”, where FORMAT can contain any character but a double quote and a new line, “-S” or “+S”, where S stands for a single letter.
-# ARGUMENTS can contain any character but a new line.
-# CONTENTS can contain any character, including new lines. Though it will only contain Org objects if the block is a verse block. Otherwise, CONTENTS will not be parsed.
-attribute_parser =
-    with_name(
-        :attribute,
-        Sequence(
-            word, whitespace_maybe,"=", whitespace_maybe,
-            Repeat1(CharNotIn(" "))
-        ) do v
-        Token(v[1], intern(v[5]))
-        end
-    )
-
-attributes = join(attribute_parser, whitespace_horizontal)
-
-as_paragraph(x) =
-    Line{NamedString,LineContent}[ Line(NamedString[],LineContent[x]) ]    
-
-@with_names block = after(
-    Sequence(
-        # 1
-        indentation, 
-        re"#\+begin_"i,
-        # 3
-        !!drawer_name, Optional(Sequence(2,whitespace_horizontal, attributes)),
-        indentation, lineend),
-    Vector{Line{NamedString,LineContent}}) do prefix
-        nam = prefix[3]
-        map(Repeat_until(
-            line_parser,
-            Sequence(
-                indentation,
-                re"#\+end_"i,
-                nam,
-                indentation, lineend))
-            ) do v
-                as_paragraph(Node(nam, prefix[4], v))
-            end
-    end;
-
-
-@with_names named =
-    map(Sequence(
-        # Paragraph{Token,LineContent},
-        indentation,
-        re"#\+name:"i, indentation,
-        map(Symbol,!inline), lineend,
-        block)) do v
-            [ Line(NamedString[],LineContent[TokenPair(v[4],v[6])]) ]
-        end
-
-
-
-
-function make_paragraph(v)
-    L = Line{NamedString,LineContent}
-    v_ = convert(Vector{L}, v )
-    empty = Line([NamedString(:whitespace,"")], LineContent[],"\n")
-    par_starts =
-        [ i+1 for i = 1:(length(v_)-1)
-          if v_[i]==empty ]
-    return Vector{L}[ v_[(i==1 ? 1 : par_starts[i-1]):(i>lastindex(par_starts) ? lastindex(v_) : par_starts[i]-1) ]
-             for i=1:(lastindex(par_starts)+1)
-             ]
+function paragraphs(v)
+    R = Vector{OrgLine}[]
+    for l in v
+        emptyline = l.tokens==LineContent[Token(:whitespace,"\n")] 
+        (isempty(R) || emptyline) && push!(R, OrgLine[])
+        !emptyline && !isempty(l.tokens) && push!(R[end], l)
+    end
+    R
 end
 
-atlinestart = NegativeLookahead(CombinedParsers.Regexp.at_linestart*"*")
-paragraphs(blocks, line_parsers) =
-    map(
-        Vector{Paragraph{NamedString,LineContent}},
-        Repeat(
-            ## make blocks single-entry paragraphs (for now)
-            Repeat(
-                Sequence(
-                    2,
-                    atlinestart,
-                    Either(blocks...,
-                           map(v -> [v], Either(line_parsers...))
-                           ))))
-    ) do v
-        make_paragraph(vcat(vcat(v...)...))
-        # , log = true
-        ## !! This works nice!
-    end
+line = line_parsers(orgtoken())
+body_parser = Repeat(paragraphs,line)
 
-blocks = [named, block, drawer];
-
-
-body_parser = # tok(Regex(rep(noheadline*lineend)),
-           ## collect not not-headlines
-    paragraphs([named, block, drawer],
-               line_parsers )
-
-
+@with_names logbook_parser = Sequence(
+    5,
+    indentation,re":LOGBOOK:"i,indentation, lineend,
+    # 5
+    Repeat_until(Either(clockentry, clockentryj, line),indentation*":END:"),
+    indentation, lineend)
 
 keyword = map(Symbol,!re"[^\| \n]+")
 todo_def  = Sequence(
@@ -451,6 +414,13 @@ function bykey(x::AbstractVector{<:Pair{Symbol,<:Any}})
     end
     r
 end
+
+global_property = Sequence(
+    whitespace_maybe,"#+",
+    pname, ":", whitespace_maybe,
+    Sequence(1, !inline, NegativeLookbehind(" ")), whitespace_maybe, lineend) do v
+        Symbol(v[3])=>(v[6]::String)
+    end
 
 header = map(bykey,
              Repeat(Either(

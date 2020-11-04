@@ -26,7 +26,7 @@ struct OrgEntry
     #    icon::String
     properties::result_type(properties_parser)
     logbook::result_type(logbook_parser)
-    body::Array{Array{Line{NamedString,AbstractToken},1},1}
+    body::Array{Array{OrgLine,1},1}
 end
 
 OrgEntry(x::OrgEntry;
@@ -146,7 +146,7 @@ todo_icons = Dict{Symbol, String}(
 @with_names tags = Sequence(2,":", join(tag,":"),":")
 
 export org
-function org(todo=collect(string.(keys(todo_icons))))
+function org(todo=collect(string.(keys(todo_icons))), content=Repeat(orgtoken()))
     ## @info "parsing with $todo"
     
     # PRIORITY is a priority cookie, i.e. a single letter preceded by a hash sign # and enclosed within square brackets.
@@ -194,10 +194,16 @@ function org(todo=collect(string.(keys(todo_icons))))
                     v.body
                 )
             end
-    ( headline    = headline,
-      entry       = entry )
 end 
 
+title_tags = Sequence(
+    :title => Lazy(Repeat(orgtoken())),
+    :tags => Optional(
+        Sequence(
+            2,
+            whitespace_horizontal,
+            tags)),
+    AtEnd())
 
 export orgparser
 orgparser(; todo_keywords=collect(string.(keys(todo_icons)))) =
@@ -210,20 +216,12 @@ orgparser(; todo_keywords=collect(string.(keys(todo_icons)))) =
               ]
         end
         props = get(head,:properties,Pair{Symbol,String}[])
-        title_tags = Sequence(
-            :title => Lazy(content),
-            :tags => Optional(
-                Sequence(
-                    2,
-                    whitespace_horizontal,
-                    tags)),
-            AtEnd())
         tt = title_tags(_getindex(props,:TITLE,""))
         _delete!(props,:TITLE)
         kw = _getindex(props,:KEYWORD,missing)
         _delete!(props,:KEYWORD)
         #readline()
-        map(Repeat(org(todo).entry)) do hs
+        map(Repeat(org(todo))) do hs
             ## head,v
             t = Trie{Int,OrgEntry}(
                 OrgEntry(
@@ -248,9 +246,6 @@ orgparser(; todo_keywords=collect(string.(keys(todo_icons)))) =
             t
         end
     end
-
-
-    
 
 read(x::String;a...) =
     orgparser(;a...)(Base.read(x,String))
@@ -357,6 +352,7 @@ end
 
 substitute(x::LinePrefix, kw) =
     LinePrefix(substitute(x.prefix,kw))
+
 
 function substitute(x::Node{Token, Line{NamedString, LineContent}}, text::String)
     Node(x.name, x.attributes, body_parser(text))

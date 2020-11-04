@@ -1,3 +1,22 @@
+export iostring
+
+function iostring(f::Function, a...)
+    b = IOBuffer()
+    f(IOContext(b, a...))
+    String(take!(b))
+end
+
+function Base.show(io::IO, t::Union{result_type(clockentry),result_type(clockentryj),NamedTuple{(:start,:stop,:duration)}})
+    print(io, "CLOCK: ",
+          Dates.format(t.start,inactive_ts_format),
+          "--",
+          t.stop === missing ? "" : Dates.format(t.stop,inactive_ts_format))
+    if t.duration !== missing
+        print(io, " => ", div(t.duration, 60), ":", lpad(t.duration % 60, 2, "0"))
+    end
+end
+
+
 """
     Base.show(x::Trie)
     Base.show(x::SubTrie)
@@ -35,7 +54,7 @@ function Base.show(io::IO, m::MIME"text/org", x::CombinedParserTools.Tokens.Node
     if x.name==:drawer
         println(io, ":", _getindex(x.attributes, :orgdrawer), ":")
         show(io, m, x.children)
-        println(":END:")
+        println(io, ":END:")
     else
         print(io, "#+begin_", x.name)
         isempty(x.attributes) || print(io, " ")
@@ -64,7 +83,6 @@ function print_org(io::IO, m::MIME, x::OrgEntry; kw...)
         print_title(io,m,x; kw...)
     end
     print_tags(io,m,x)
-    print_from(io,m,_getindex(x.properties,:FROM,nothing))
     print_planning(io,m,x.planning)
     if verbose
         print_properties(io,m,x)
@@ -74,23 +92,14 @@ function print_org(io::IO, m::MIME, x::OrgEntry; kw...)
 end
 
 
-function print_body(io::IO, m::MIME, x::Vector{<:Line})
-    for l in x
-        print_line(io,m, l)
-    end
-end
 
-function print_body(io::IO, m::MIME, x::Vector{<:Vector})
-    for p in x
-        print_body(io,m, p)
-    end
-end
 
 function print_body(io::IO, m::MIME, x::OrgEntry)
-    for p in x.body
+    for (i,p) in enumerate(x.body)
         for l in p
             print_line(io,m, l)
         end
+        i<lastindex(x.body) && println(io)
     end
 end
 
@@ -151,7 +160,7 @@ end
 
 
 export print_org_tree
-print_org_tree(x) = print_org_tree(stdout,x)
+print_org_tree(x;kw...) = print_org_tree(IOContext(stdout, kw...),x)
 
 print_org_tree(io::IO, x) =
     print(io,x)
@@ -224,12 +233,9 @@ end
 
 function print_logbook(io::IO, m::MIME, x)
     isempty(x) && return
-    println(io,
-          ":LOGBOOK:\n",
-          join([ ":CLOCK: " * string(kv)
-                 for kv in x],"\n"),
-          "\n:END:"
-          )
+    println(io,":LOGBOOK:")
+    join(io, x, "\n")
+    println(io,"\n:END:")
 end
 
 function print_tags(io::IO, m::MIME, x)
@@ -241,13 +247,10 @@ function print_planning(io::IO, m::MIME, x)
     isempty(x) && return
     for t in x
         println(io, t.first,": ", 
-              Dates.format(t.second,inactive_ts_format))
+                Dates.format(t.second,inactive_ts_format))
     end
 end
 
 
-print_from(io,m,from::Nothing) = nothing
-function print_from(io,m::MIME,from::AbstractString)
-end
 
 

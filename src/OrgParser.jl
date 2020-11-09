@@ -233,7 +233,7 @@ orgparser(; todo_keywords=collect(string.(keys(todo_icons)))) =
                     get(head,:planning,[]),
                     props,
                     [],
-                    (vcat(get(head,:body,[[]])...)))
+                    (paragraphs(get(head,:line,[]))))
             )
             path = []
             ##st = subtrie!(t,fskey...)

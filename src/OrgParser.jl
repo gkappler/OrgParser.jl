@@ -295,7 +295,11 @@ end
 function substitute(x::Link{String,String}, kw)
     k = Symbol(variable(x))
     if haskey(kw,k)
-        kw[k] isa Link ? kw[k] : Link(variable(x), kw[k])
+        if kw[k] isa Link || kw[k] isa TokenPair
+            kw[k]
+        else
+            Link(variable(x), kw[k])
+        end
     else
         x
     end
@@ -362,9 +366,9 @@ function substitute(x::Node{Token, Vector{Line{NamedString, LineContent}}}, text
     Node(x.name, x.attributes, body_parser(text))
 end
 
-function substitute(x::Line, kw)
-    Line(substitute(x.prefix, kw),
-         substitute(x.tokens, kw) )
+function substitute(x::Line{I,T}, kw) where {I,T}
+    Line{I,T}(substitute(x.prefix.prefix, kw),
+              substitute(x.tokens, kw) )
 end
 
 end # module

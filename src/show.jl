@@ -134,6 +134,12 @@ function print_line(io::IO, m::MIME, x::Line{NamedString,LineContent})
     println(io)
 end
 
+export print_org
+print_org(v) = print_org(stdout, v)
+
+print_org(io::IO, v) =
+    show(IOContext(io, :verbose=>true), MIME("text/org"), OrgParser.relevel(v))
+
 function Base.show(io::IO, m::MIME, x::Body{NamedString,LineContent})
     for c in x
         show(io, m, c)
@@ -141,6 +147,13 @@ function Base.show(io::IO, m::MIME, x::Body{NamedString,LineContent})
 end
 
 function Base.show(io::IO, m::MIME, x::Paragraph{NamedString,LineContent})
+    for c in x
+        show(io, m, c)
+    end
+end
+
+
+function Base.show(io::IO, m::MIME, x::Vector{<:LineContent})
     for c in x
         show(io, m, c)
     end

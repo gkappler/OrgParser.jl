@@ -243,11 +243,12 @@ function print_tags(io::IO, m::MIME, x)
     (!isempty(x.title) || !isempty(x.tags) || x.level>0) && println(io)
 end
 
-function print_planning(io::IO, m::MIME, x)
+function print_planning(io::IO, m::MIME, x; format=inactive_ts_format, suffix="\n")
     isempty(x) && return
     for t in x
-        println(io, t.first,": ", 
-                Dates.format(t.second,inactive_ts_format))
+        print(io, t.first,": ", 
+              Dates.format(t.second,format),
+              suffix)
     end
 end
 

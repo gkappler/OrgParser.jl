@@ -415,11 +415,13 @@ function bykey(x::AbstractVector{<:Pair{Symbol,<:Any}})
     r
 end
 
+noproperty = ["NAME"]
 global_property = Sequence(
     whitespace_maybe,"#+",
+    NegativeLookahead(caseless(Either(noproperty))*":"),
     pname, ":", whitespace_maybe,
     Sequence(1, !inline, NegativeLookbehind(" ")), whitespace_maybe, lineend) do v
-        Symbol(v[3])=>(v[6]::String)
+        Symbol(v[4])=>(v[7]::String)
     end
 
 header = map(bykey,
@@ -427,6 +429,6 @@ header = map(bykey,
                  WithFirst(:todo_keywords, todo_def),
                  WithFirst(:planning, planning_parser),
                  WithFirst(:properties, global_property),
-                 WithFirst(:body, body_parser))
+                 WithFirst(:line, line))
              ))
 

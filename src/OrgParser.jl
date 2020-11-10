@@ -48,7 +48,7 @@ OrgEntry(x::OrgEntry;
                       properties,
                       logbook,
                       body)
-
+simple_title = Repeat(orgtoken())
 OrgEntry(;level=0,
          prio = "",
          todo = missing,
@@ -62,7 +62,7 @@ OrgEntry(;level=0,
              OrgEntry(level,
                       prio,
                       todo,
-                      (title isa AbstractString) ? parse(content,title) : copy(title),
+                      (title isa AbstractString) ? parse(simple_title,title) : copy(title),
                       copy(tags),
                       copy(planning),
                       vcat(properties, Pair{Symbol,String}[filter(k->!ismissing(k.second),kw)...]),

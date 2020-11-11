@@ -8,11 +8,15 @@ end
 
 function Base.show(io::IO, t::Union{result_type(clockentry),result_type(clockentryj),NamedTuple{(:start,:stop,:duration)}})
     print(io, "CLOCK: ",
-          Dates.format(t.start,inactive_ts_format),
-          "--",
-          t.stop === missing ? "" : Dates.format(t.stop,inactive_ts_format))
-    if t.duration !== missing
-        print(io, " => ", div(t.duration, 60), ":", lpad(t.duration % 60, 2, "0"))
+          Dates.format(t.start,inactive_ts_format))
+    if t.stop !== missing
+        print(io, "--",
+              Dates.format(t.stop,inactive_ts_format))
+        if t.duration !== missing
+            print(io, " => ",
+                  div(t.duration, 60), ":",
+                  lpad(t.duration % 60, 2, "0"))
+        end
     end
 end
 

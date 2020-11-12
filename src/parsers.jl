@@ -206,7 +206,7 @@ function orgtoken()
     )
     orgt=Either{LineContent}(
         map(!!CombinedParserTools.url()) do u
-        Token(:href,u) ## todo: Node?
+        Link(u,"") ## todo: Node?
         end,
         org_link,
         org_radio_target,

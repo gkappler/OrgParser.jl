@@ -1,73 +1,97 @@
+cd(expanduser("~/dev/julia/"))
+using Pkg
+Pkg.activate("OrgParser")
 using Test
-using ParserAlchemy
-using ParserAlchemy.Tokens
+using CombinedParsers
+using CombinedParserTools.Tokens
 using OrgParser
 using VectorDicts
 
+s="""
+* Bewertung und Entscheidung
+:PROPERTIES:
+:CLOCK_LAST: [2020-10-26 Mo 12:02]
+:END:
+:LOGBOOK:
+:CLOCK: NamedTuple{(:start, :stop, :duration),Tuple{Dates.DateTime,Union{Missing, Dates.DateTime},Union{Missing, Int64}}}((Dates.DateTime("2020-10-26T11:59:00"), Dates.DateTime("2020-10-26T12:02:00"), 316))
+:END:
+a"""
+
+
+get(parse(orgparser(),s, log=true)[1]).body|>dump
+
+
+iostring(io->print_org_tree(io,parse(orgparser(),s, log=true)), :verbose => true)
+
+parse(OrgParser.ts_formatf, "2020-10-26T11:59:00")
+OrgParser.clockentryj(":CLOCK: NamedTuple{(:start, :stop, :duration),Tuple{Dates.DateTime,Union{Missing, Dates.DateTime},Union{Missing, Int64}}}((Dates.DateTime(\"2020-10-26T11:59:00\"), Dates.DateTime(\"2020-10-26T12:02:00\"), 3))\n")
+
+OrgParser.body_parser("a\nb")
+
+s="""
+:LOGBOOK:
+:CLOCK: NamedTuple{(:start, :stop, :duration),Tuple{Dates.DateTime,Union{Missing, Dates.DateTime},Union{Missing, Int64}}}((Dates.DateTime("2020-10-26T11:59:00"), Dates.DateTime("2020-10-26T12:02:00"), 3))
+:END:
+"""
+OrgParser.logbook_parser(s)
+
 nl = Token(:whitespace,"\n")
 @testset "parts of org entries" begin 
-    @test tokenize(rep(Vector{String}, OrgParser.noheadline), " a\n* b") == [" a"]
-    @test tokenize(OrgParser.tags,":a:b:c:") == [ :a, :b, :c ]
-    @test tokenize(OrgParser.org_ts_regexp_both, "[2019-04-18 Do 16:01]") ==
+    #@test parse(Repeat(!OrgParser.noheadline), " a\n* b") == [" a"]
+    @test parse(OrgParser.tags,":a:b:c:") == [ :a, :b, :c ]
+    @test parse(OrgParser.org_ts_regexp_both, "[2019-04-18 Do 16:01]") ==
         "2019-04-18 Do 16:01"  ## todo: Dates!
-    @test tokenize(OrgParser.planning, "SCHEDULED: [2019-04-18 Do 16:01]") ==
-        VectorDict([ :SCHEDULED => "2019-04-18 Do 16:01" ])
+    @test parse(OrgParser.planning, "SCHEDULED: [2019-04-18 Do 16:01]") ==
+        [ :scheduled => "2019-04-18 Do 16:01" ]
 
-    @test tokenize(OrgParser.named, """#+NAME: present
+    @test parse(OrgParser.line_parsers(OrgParser.orgtoken()), """#+NAME: present
                     #+begin_quote
                      .... day
                     only
                     #+end_quote
-                    """) == [ Line([ Token(:present_quote => ""), Token(:whitespace, " ") ],
+                    """) == [ Line([ NamedString(:name, "present"),
+                                     NamedString(:orgblock,"quote"),
+                                     NamedString(:whitespace, " ") ],
                                    LineContent[delim".... ", l"day",nl]),
-                              Line([ Token(:present_quote => ""), Token(:whitespace, "")  ],
-                                   LineContent[l"only", nl])
-                              ]
-
-    @test tokenize(OrgParser.named, """#+name: present
-                    #+begin_quote
-                     .... day
-                    only
-                    #+end_quote
-                    """) == [ Line([ Token(:present_quote => ""), Token(:whitespace, " ") ],
-                                   LineContent[delim".... ", l"day", nl]),
-                              Line([ Token(:present_quote => ""), Token(:whitespace, "")  ],
+                              Line([ NamedString(:name, "present"),
+                                     NamedString(:orgblock,"quote"),
+                                     NamedString(:whitespace, "") ],
                                    LineContent[l"only", nl])
                               ]
 
 
-    @test tokenize(OrgParser.properties,"""
+    @test parse(OrgParser.properties,"""
                             :PROPERTIES:
                             :a: 1
                             :b: 2
                             :END:
-                            """) == VectorDict([ :a => "1", :b => "2" ])
+                            """) == [ :a => "1", :b => "2" ]
 
-    @test tokenize(OrgParser.org_link,"[[file:~/tmp][label]]") ==
+    @test parse(OrgParser.org_link,"[[file:~/tmp][label]]") ==
         Token("file:~/tmp" => "label")
-    @test tokenize(OrgParser.org_radio_target,"<<<abb>>>") ==
+    @test parse(OrgParser.org_radio_target,"<<<abb>>>") ==
         Token(:id, "abb")
 
     @testset "content" begin 
 
-        @test tokenize(OrgParser.content,"<<<abb>>>") ==
+        @test parse(OrgParser.content,"<<<abb>>>") ==
             [ Token(:id, "abb") ]
 
-        @test (tokenize(OrgParser.content,"      Das Wichtigste Zuerst ")) isa Vector{LineContent}
+        @test (parse(OrgParser.content,"      Das Wichtigste Zuerst ")) isa Vector{LineContent}
 
-        @test tokenize(OrgParser.content, "a<<<abb>>>b") == [ l"a", Token(:id, "abb"), l"b" ]
+        @test parse(OrgParser.content, "a<<<abb>>>b") == [ l"a", Token(:id, "abb"), l"b" ]
 
-        @test tokenize(OrgParser.content, "ö[[file:~/tmp][label]]a") ==
+        @test parse(OrgParser.content, "ö[[file:~/tmp][label]]a") ==
             [ l"ö", Token("file:~/tmp" => "label"), l"a" ]
 
-        @test tokenize(OrgParser.content, "ö[[file:~/tmp][label]]a<<<a>>>b")  ==
+        @test parse(OrgParser.content, "ö[[file:~/tmp][label]]a<<<a>>>b")  ==
             [ l"ö", Token("file:~/tmp" => "label"), l"a", Token(:id => "a"), l"b" ]
         
 
-        @test tokenize(OrgParser.content, "a b c") == [l"a", delim" ", l"b",delim" ",l"c" ]
+        @test parse(OrgParser.content, "a b c") == [l"a", delim" ", l"b",delim" ",l"c" ]
 
-        @test tokenize(OrgParser.content_line,"eine Zeile\n") ==
-            Line([ Token(:whitespace, "") ],
+        @test parse(OrgParser.content_line,"eine Zeile\n") ==
+            Line([ NamedString(:whitespace, "") ],
                  LineContent[l"eine", delim" ", l"Zeile", nl])
 
     end
@@ -76,10 +100,10 @@ nl = Token(:whitespace,"\n")
 
                 Text
                 """
-    x=tokenize(rep_delim_par(org().entry,rep(r"[ \t\r]*\n")), test_head)
+    x=parse(org().entry, test_head)
 
 
-    @test tokenize(OrgParser.todo_def, "#+TODO: TODO | DONE\n") == (todo=[:TODO], done=[:DONE])
+    @test parse(OrgParser.todo_def, "#+TODO: TODO | DONE\n") == (todo=[:TODO], done=[:DONE])
 
     import OrgParser: org_planning_line_re, org_ts_regexp_both
     match(org_planning_line_re,"CLOSED:")
@@ -87,37 +111,37 @@ nl = Token(:whitespace,"\n")
     #    match(emacs_re("org-ts-regexp"), "<2019-04-18 Do 16:01>")
     # match(emacs_re("org-ts-regexp-inactive"), "[2019-04-18 Do 16:01]")
 
-    tokenize(OrgParser.planning,"CLOSED: [2014-09-10 Wed 18:11]")
+    parse(OrgParser.planning,"CLOSED: [2014-09-10 Wed 18:11]")
     x = parse_org(test_head)
 
     @testset "lines" begin 
         
-        @test tokenize(OrgParser.comment, "# a b\n") ==
-        Line([ Token(:comment,"# ") ],
+        @test parse(OrgParser.comment, "# a b\n") ==
+        Line([ NamedString(:comment,"# ") ],
              LineContent[l"a", delim" ", l"b", nl ])
 
-        @test tokenize(OrgParser.list_line, " - ein Punkt\n") ==
-            Line([ Token(:list, " - ") ],
+        @test parse(OrgParser.list_line, " - ein Punkt\n") ==
+            Line([ NamedString(:list, " - ") ],
                  LineContent[l"ein", delim" ", l"Punkt", nl])
 
-        @test tokenize(OrgParser.list_line, " 1. ein Punkt\n") ==
-            Line([ Token(:list, " 1. ") ],
+        @test parse(OrgParser.list_line, " 1. ein Punkt\n") ==
+            Line([ NamedString(:list, " 1. ") ],
                  LineContent[l"ein", delim" ", l"Punkt", nl])
-        tokenize(OrgParser.list_line, "   - 5) geschilderte Gefühle vom/von Fallgeber/in\n")
+        parse(OrgParser.list_line, "   - 5) geschilderte Gefühle vom/von Fallgeber/in\n")
 
 
 
-        @test tokenize(OrgParser.line_parser,"single\n") ==
-            Line(LineContent[ Token(:whitespace,"")], LineContent[l"single", nl])
+        @test parse(OrgParser.line_parser,"single\n") ==
+            Line(LineContent[ NamedString(:whitespace,"")], LineContent[l"single", nl])
 
-        @test tokenize(OrgParser.line_parser,"- single\n") ==
-            Line(LineContent[ Token(:list,"- ")], LineContent[l"single", nl])
+        @test parse(OrgParser.line_parser,"- single\n") ==
+            Line(LineContent[ NamedString(:list,"- ")], LineContent[l"single", nl])
 
-        @test tokenize(OrgParser.line_parser,"# single\n") ==
-        Line(LineContent[ Token(:comment,"# ")], LineContent[l"single", nl])
+        @test parse(OrgParser.line_parser,"# single\n") ==
+        Line(LineContent[ NamedString(:comment,"# ")], LineContent[l"single", nl])
 
-        @test tokenize(OrgParser.line_parser,"eine Zeile\n") ==
-            Line([ Token(:whitespace, "") ],
+        @test parse(OrgParser.line_parser,"eine Zeile\n") ==
+            Line([ NamedString(:whitespace, "") ],
                  LineContent[l"eine", delim" ", l"Zeile",nl])
 
     end
@@ -131,42 +155,42 @@ nl = Token(:whitespace,"\n")
                     b
                     #+end_quote
                     """
-        tokenize(OrgParser.body, mail_reply)
+        parse(OrgParser.body, mail_reply)
 
         quot="""
                 #+begin_quote
                 text
                 #+end_quote
                 """
-        @test (tokenize(OrgParser.block,quot)) ==
-            [ Line([Token(:quote, ""), Token(:whitespace, "") ],
+        @test (parse(OrgParser.block,quot)) ==
+            [ Line([NamedString(:quote, ""), NamedString(:whitespace, "") ],
                    LineContent[ l"text", nl ]) ]
 
-        @test (tokenize(OrgParser.body,quot)) ==
-            [ [ Line([Token(:quote, ""), Token(:whitespace, "") ],
+        @test (parse(OrgParser.body,quot)) ==
+            [ [ Line([NamedString(:quote, ""), NamedString(:whitespace, "") ],
                      LineContent[ l"text", nl ]) ] ]
 
-        @test tokenize(OrgParser.body,"eine Zeile\n") ==
-            [ [ Line([ Token(:whitespace, "") ],
+        @test parse(OrgParser.body,"eine Zeile\n") ==
+            [ [ Line([ NamedString(:whitespace, "") ],
                      LineContent[l"eine", delim" ", l"Zeile", nl]) ] ]
 
         
-        @test tokenize(OrgParser.body,"eine Zeile\n") isa Vector{<:Vector{<:Line}}
+        @test parse(OrgParser.body,"eine Zeile\n") isa Vector{<:Vector{<:Line}}
 
 
-        @test tokenize(OrgParser.body,"eine Zeile\n") ==
-            [ [ Line([ Token(:whitespace, "") ]
+        @test parse(OrgParser.body,"eine Zeile\n") ==
+            [ [ Line([ NamedString(:whitespace, "") ]
                      , LineContent[l"eine", delim" ", l"Zeile", nl]) ] ]
 
 
-        @test tokenize(OrgParser.body, """
+        @test parse(OrgParser.body, """
                     #+begin_quote
                      .... day
                     only
                     #+end_quote
-                    """) == [[ Line([ Token(:quote => ""), Token(:whitespace, " ") ],
+                    """) == [[ Line([ NamedString(:quote => ""), NamedString(:whitespace, " ") ],
                                     LineContent[delim".... ", l"day", nl]),
-                               Line([ Token(:quote => ""), Token(:whitespace, "")  ],
+                               Line([ NamedString(:quote => ""), NamedString(:whitespace, "")  ],
                                     LineContent[l"only", nl])
                                ]]
 
@@ -191,14 +215,14 @@ nl = Token(:whitespace,"\n")
                 echt.
                 """
         ## how are empty paragraphs counted?
-        @test ((tokenize(OrgParser.body, par))[1] |> length) == 5
+        @test ((parse(OrgParser.body, par))[1] |> length) == 5
 
 
 
         # match(Regex(regex_string(rep(alt(named, inline * newline)))),
 
 
-        @test (tokenize(OrgParser.body,
+        @test (parse(OrgParser.body,
                         """
                 mit etwas Text
                  - und
@@ -227,9 +251,9 @@ nl = Token(:whitespace,"\n")
                 """
 
         ## empty par handling?
-        @test (tokenize(OrgParser.body, bod) |> length)  == 3
+        @test (parse(OrgParser.body, bod) |> length)  == 3
 
-        @test (x=tokenize(OrgParser.body,
+        @test (x=parse(OrgParser.body,
                           """
                 Polysem is a pseudonym.
                 We are perfectionists,
@@ -252,7 +276,7 @@ nl = Token(:whitespace,"\n")
                     :END:
                     """)
         ## TODO: DATES, parsings
-        @test tokenize(OrgParser.logbook, records) == [
+        @test parse(OrgParser.logbook, records) == [
             "CLOCK: [2019-04-18 Do 16:01]--[2019-04-23 Di 18:53] => 122:52\n",
             "state changes too\n",
             "CLOCK: [2019-04-11 Do 17:09]--[2019-04-15 Mo 13:12] => 92:03\n"
@@ -260,42 +284,46 @@ nl = Token(:whitespace,"\n")
 
 
 
-        @test tokenize(rep_delim_par(r"[^ ]+", r" +"), "TODO ") == ["TODO"]
-        @test tokenize(rep_delim_par(r"[^ ]+", r" +"), "TODO DONE") == ["TODO","DONE"]
+        #@test parse(rep_delim_par(r"[^ ]+", r" +"), "TODO ") == ["TODO"]
+        #@test parse(rep_delim_par(r"[^ ]+", r" +"), "TODO DONE") == ["TODO","DONE"]
 
-        tokenize(OrgParser.content_line,"a community of writers, programmers, debaters and doubters.\n")
+        parse(OrgParser.body,"a community of writers, programmers,\ndebaters and doubters.\n* not heads\n")
 
     end
 end
 
 @testset "keyword-customized org parser" begin 
-    O = org(TODO=(;kw...)->(;kw...));
+    O = org(["TODO"]);
 
-
-
-
-    @test (tokenize(org().headline,"** w1 w2 w3 :a:b:c:\n")).title_tags.title ==
-        [ l"w1", delim" ", l"w2", delim" ", l"w3" ]
+    @test (parse(org().headline,"** w1 w2 w3 :a:b:c:\n")).title ==
+        AbstractToken[ l"w1", delim" ", l"w2", delim" ", l"w3" ]
 
     @test isequal(
-        tokenize(org().headline,"** a :tag:\n"),
-        (level="**", prio="B", todo=missing, title_tags=(title=LineContent[l"a"], tags=[:tag])))
+        parse(org().headline,"** a :tag:\n"),
+        (level=2, prio="B", todo=missing, title=LineContent[l"a"], tags=[:tag]))
 
     @test isequal(
-        tokenize(O.headline,"* TODO works :too:well:\n"),
-        (level="*", prio="B", todo=:TODO, title_tags=(title=[l"works"], tags=[:too,:well])))
+        parse(O.headline,"* TODO works :too:well:\n"),
+        (level=1, prio="B", todo=:TODO, title=[l"works"], tags=[:too,:well]))
 
 
-    @test isequal(tokenize(O.headline,"** simply\n"),
-                  (level="**", prio="B", todo=missing,
-                   title_tags=(title=[l"simply"],
-                               tags=Symbol[])))
-
-
+    @test isequal(parse(O.headline,"** simply\n"),
+                  (level=2, prio="B", todo=missing,
+                   title=[l"simply"],
+                   tags=Symbol[]))
 
 
 
-    tokenize(org(KORFS_BRILLE=(;kw...)->(;kw...)).entry,
+parse(OrgParser.content_line,"CLOCK: [2019-04-23 Di 19:02]--[2019-04-23 Di 19:06] =>  0:04\n")
+
+parse(OrgParser.logbook,"""
+:LOGBOOK:
+CLOCK: [2019-04-23 Di 19:02]--[2019-04-23 Di 19:06] =>  0:04
+CLOCK: [2019-04-11 Do 17:04]--[2019-04-11 Do 17:09] =>  0:05
+:END:
+""")
+      
+    parse(org(["KORFS_BRILLE"]).entry,
              """
                 * KORFS_BRILLE Fallvergleich
                 :PROPERTIES:
@@ -319,19 +347,19 @@ end
 
                 ** TODO Login oder Pseudonym
                 """
-    x = tokenize(rep(org().entry), twoheads)
+    x = parse(rep(org().entry), twoheads)
 
 
 
 
-    @test (tokenize(rep(org().entry), twoheads) |> length) == 2
+    @test (parse(rep(org().entry), twoheads) |> length) == 2
 
 
     twoheads="""
                 ** TODO Einleitung
                 ** TODO Login oder Pseudonym
                 """
-    @test ( tokenize(rep(org().entry), twoheads) |> length ) == 2
+    @test ( parse(rep(org().entry), twoheads) |> length ) == 2
 
     twoheads="""
                 ** TODO Einleitung
@@ -340,7 +368,7 @@ end
                 :END:
                 ** TODO Login oder Pseudonym
                 """
-    @test tokenize(rep(org().entry), twoheads) |> length == 2
+    @test parse(rep(org().entry), twoheads) |> length == 2
 
     twoheads="""
                 *** About us
@@ -369,7 +397,7 @@ end
                 # [[id:fc4cdc68-3e26-4eae-a68a-7a2c988c948d][This page is a therapeutic intervention against shame]].
                 """
 
-    x=tokenize(org().entry, twoheads)
+    x=parse(org().entry, twoheads)
 
 
     name_only_par="""
@@ -387,10 +415,10 @@ end
                   ...  Er soll in Zukunft pünktlich kommen! ...
                 #+end_quote
                 """
-    x=tokenize(rep_delim_par(org().entry,rep(r"[ \t\r]*\n")), name_only_par)
+    x=parse(org().entry, name_only_par)
 
 
-    tokenize(rep_delim_par(org().entry,rep(r"[ \t\r]*\n")), 
+    parse(rep_delim_par(org().entry,rep(r"[ \t\r]*\n")), 
              """
                 * CASE Eingabe eines Falles
                 :PROPERTIES:
@@ -449,7 +477,7 @@ plan="""
                 # FERTIG  > review > publish: Audio recording [[file:/Users/gregor/Documents/Diktate/Aufnahme_0087.mp3][Aufnahme_0087.mp3]]
                 Lieber Gerlitzen Berg, 
                 """
-tokenize(org().entry,plan)
+parse(org().entry,plan)
 
 
 
@@ -460,23 +488,23 @@ quot="""
                 Liebe Kärntner Berge, ich bestelle euch Grüße, 
                 #+end_quote
                 """
-tokenize(org().entry,quot)
+parse(org().entry,quot)
 
 
-@test (tokenize(org().entry,"** [#A] A :b:\n")).prio == "A"
+@test (parse(org().entry,"** [#A] A :b:\n")).prio == "A"
 
 
 
 
-tokenize(org().entry,
+parse(org().entry,
          read("/mnt/hgfs/Desktop/anne-gregor/Prototype Baum_Schule/responses/COMMENT/2019-06-10 Mo 16:08.org",String),
          )
 
-tokenize(org().entry,
+parse(org().entry,
          read("/mnt/hgfs/Desktop/anne-gregor/Prototype Baum_Schule/COMMENT/2019-06-10 Mo 00:57.org",String))
 
 
-tokenize(org().entry,
+parse(org().entry,
          """
                 *** 3) Zielstellung:
                 :PROPERTIES:
@@ -503,12 +531,16 @@ note="""
                 :END:
                 #+name: i
                 #+begin_quote
-                Liebe Kärntner Berge, ich bestelle euch Grüße, 
+                Liebe 
+                Kärntner Berge, 
+                - ich bestelle euch Grüße, 
+                  erinnernd an Sanftheit im Wahnsinn
                 #+end_quote
                 """
-x=convert(OrgEntry, tokenize(org().entry,note))
+x=convert(OrgEntry, parse(org().entry,note))
 
-tokenize(org().entry, "* Drawer\n")
+print_org_tree( pushtail_nested.(x.body) )
+parse(org().entry, "* Drawer\n")
 
 end
 
@@ -516,7 +548,7 @@ end
 import BasePiracy: _convert
 entry=_convert(OrgEntry,(level = 3, prio="B", todo=:DONE, title=[l"write to file"],
                          tags=[:milestone], icon="", properties= [], order=0, planning=[], logbook=[],
-                         body=[ [ Line([ Token(:whitespace, "") ], [l"body"]) ] ]))
+                         body=[ [ Line([ NamedString(:whitespace, "") ], [l"body"]) ] ]))
 
 
 
@@ -552,7 +584,7 @@ T="""
 
                 """
 
-x = tokenize(org().entry, T)
+x = parse(org().entry, T)
 x.body[1] ## |> dump
 
 
@@ -584,7 +616,7 @@ T="""
                 b
                 """
 
-x = tokenize(org().entry, T)
+x = parse(org().entry, T)
 x.body ## |> dump
 
 

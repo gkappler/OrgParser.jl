@@ -13,7 +13,17 @@ import Base: (==)
 #Base.string(x::ID) = error() # x.id
 Base.show(io::IO, x::ID) = print(io,"id:",x.id)
 
+using CombinedParsers
+using CombinedParserTools
+import CombinedParserTools: Line
+
 include("parsers.jl")
+import .Parsers: planning_parser, properties_parser, logbook_parser, header, body_parser
+import .Parsers: OrgLine, orgtoken, tag, title_tags, Link, headline, paragraphs
+
+export OrgEntry
+
+
 export OrgEntry
 struct OrgEntry
     #order::Int64
@@ -142,47 +152,24 @@ todo_icons = Dict{Symbol, String}(
     :PROJECT => "far:fa-square"
 )
 
-@with_names tag = map(Symbol, !re"[[:alnum:]_@#%]+")
-@with_names tags = Sequence(2,":", join(tag,":"),":")
 
 export org
+
+# ∇ THE FIX: A mathematically safe offset parser that bypasses the broken constructor
+const byte_offset_parser = map(x->x.start, CombinedParsers.Transformation(CombinedParsers.MatchRange(), CombinedParsers.Always()))
+
 function org(todo=collect(string.(keys(todo_icons))), content=Repeat(orgtoken()))
-    ## @info "parsing with $todo"
-    
-    # PRIORITY is a priority cookie, i.e. a single letter preceded by a hash sign # and enclosed within square brackets.
-    @with_names priority = Sequence(2,"[#",!re"[A-Z0-9]",re"\] ?")
-
-    ## emacs_re("org-priority-regexp")
-
-    # TITLE can be made of any character but a new line. Though, it will match after every other part have been matched.
-    # @with_names title = !re"[^\n]*"
-
-    # TAGS is made of words containing any alpha-numeric character, underscore, at sign, hash sign or percent sign, and separated with colons.
-
-    headline = Sequence(
-        # NamedTuple, 
-        :level => map(length,stars), whitespace,
-        :prio => Optional(Sequence(1,priority,whitespace), default="B"),
-        :todo => Optional(Sequence(1,map(Symbol, !Either(todo)),whitespace)),
-        :title => Lazy(content),
-        :tags => Optional(
-            Sequence(
-                2,
-                whitespace_maybe,
-                tags)),
-        indentation, lineend
-    )
     entry    = map(
         Sequence(
             ## OrgEntry, ## transform return type
-            :index => MatchRange(Always()),
-            :headline => headline,
+            :index => byte_offset_parser, # ∇ Safe topological byte offset extraction
+            :headline => headline(todo,content),
             :planning => Repeat(planning_parser),
-            :properties => Optional(properties_parser),
-            :logbook => Optional(logbook_parser),
+            :properties => Optional(properties_parser; default=[]),
+            :logbook => Optional(logbook_parser; default=[]),
             :body => body_parser)) do v
                 h = v.headline
-                v.index.start => OrgEntry(
+                v.index => OrgEntry(
                     h.level,
                     h.prio,
                     h.todo,
@@ -194,16 +181,7 @@ function org(todo=collect(string.(keys(todo_icons))), content=Repeat(orgtoken())
                     v.body
                 )
             end
-end 
-
-title_tags = Sequence(
-    :title => Lazy(Repeat(orgtoken())),
-    :tags => Optional(
-        Sequence(
-            2,
-            whitespace_horizontal,
-            tags)),
-    AtEnd())
+end
 
 export orgparser
 orgparser(; todo_keywords=collect(string.(keys(todo_icons)))) =
@@ -216,6 +194,7 @@ orgparser(; todo_keywords=collect(string.(keys(todo_icons)))) =
               ]
         end
         props = get(head,:properties,Pair{Symbol,String}[])
+        ## todo #+TAGS:
         tt = title_tags(_getindex(props,:TITLE,""))
         _delete!(props,:TITLE)
         kw = _getindex(props,:KEYWORD,missing)
@@ -223,6 +202,7 @@ orgparser(; todo_keywords=collect(string.(keys(todo_icons)))) =
         #readline()
         map(Repeat(org(todo))) do hs
             ## head,v
+            @info "parsed" hs 
             t = Trie{Int,OrgEntry}(
                 OrgEntry(
                     0,
@@ -246,6 +226,10 @@ orgparser(; todo_keywords=collect(string.(keys(todo_icons)))) =
             t
         end
     end
+
+# import Tries: defaultvalue
+# Tries.defaultvalue(::Type{OrgEntry}) =
+#     OrgEntry()
 
 read(x::String;a...) =
     orgparser(;a...)(Base.read(x,String))
@@ -289,6 +273,7 @@ end
 
 
 function substitute(x::Link, kw)
+    @show typeof(x)
     x
 end
 

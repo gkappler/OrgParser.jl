@@ -6,21 +6,6 @@ function iostring(f::Function, a...)
     String(take!(b))
 end
 
-function Base.show(io::IO, t::Union{result_type(clockentry),result_type(clockentryj),NamedTuple{(:start,:stop,:duration)}})
-    print(io, "CLOCK: ",
-          Dates.format(t.start,inactive_ts_format))
-    if t.stop !== missing
-        print(io, "--",
-              Dates.format(t.stop,inactive_ts_format))
-        if t.duration !== missing
-            print(io, " => ",
-                  div(t.duration, 60), ":",
-                  lpad(t.duration % 60, 2, "0"))
-        end
-    end
-end
-
-
 """
     Base.show(x::Trie)
     Base.show(x::SubTrie)
@@ -54,7 +39,7 @@ end
 
 
 
-function Base.show(io::IO, m::MIME"text/org", x::CombinedParserTools.Tokens.Node)
+function Base.show(io::IO, m::MIME"text/org", x::CombinedParserTools.Node)
     if x.name==:drawer
         println(io, ":", _getindex(x.attributes, :orgdrawer), ":")
         show(io, m, x.children)
@@ -87,6 +72,7 @@ function print_org(io::IO, m::MIME, x::OrgEntry; kw...)
         print_title(io,m,x; kw...)
     end
     print_tags(io,m,x)
+    # print_from(io,m,_getindex(x.properties,:FROM,nothing))
     print_planning(io,m,x.planning)
     if verbose
         print_properties(io,m,x)
@@ -96,15 +82,27 @@ function print_org(io::IO, m::MIME, x::OrgEntry; kw...)
 end
 
 
+# function print_body(io::IO, m::MIME, x::Vector{<:Line})
+#     for l in x
+#         print_line(io,m, l)
+#     end
+# end
 
+# function print_body(io::IO, m::MIME, x::Vector{<:Vector})
+#     for p in x
+#         print_body(io,m, p)
+#     end
+# end
 
 function print_body(io::IO, m::MIME, x::OrgEntry)
+    #print(io,".")
     for (i,p) in enumerate(x.body)
         for l in p
             print_line(io,m, l)
         end
         i<lastindex(x.body) && println(io)
     end
+    #print(io,".")
 end
 
 Base.show(io::IO, x::OrgEntry) =
@@ -124,6 +122,20 @@ Base.show(io::IO, m::MIME"text/org", x::Line{NamedString,LineContent}) =
 
 Base.show(io::IO, m::MIME"text/md2", x::Line{NamedString,LineContent}) =
     print_line(io, m, x)
+
+
+# remove_newline_tail(x) =
+#     if isempty(x)
+#         x
+#     elseif isempty(x[end].tokens)
+#         x
+#     elseif value(x[end].tokens[end])=="\n"
+#         remove_newline_tail([
+#             x[1:end-1]...,
+#             Line(x[end].prefix, x[end].tokens[1:end-1] )])
+#     else
+#         x
+#     end
 
 function print_line(io::IO, m::MIME, x::Line{NamedString,LineContent})
     for c in x.prefix
@@ -270,5 +282,8 @@ function print_planning(io::IO, m::MIME, x; format=inactive_ts_format, suffix="\
 end
 
 
+# print_from(io,m,from::Nothing) = nothing
+# function print_from(io,m::MIME,from::AbstractString)
+# end
 
 

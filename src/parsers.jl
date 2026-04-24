@@ -1,18 +1,28 @@
+module Parsers
+
+
+import ..OrgParser: ID
 using CombinedParsers
 using CombinedParsers.Regexp
-import CombinedParsers.Regexp: whitespace_maybe, whitespace_horizontal, word, inline, lineend
+import CombinedParsers: whitespace_maybe, whitespace_horizontal, word, inline, at_lineend
 
 using CombinedParserTools
-import CombinedParserTools: enum_label
+#import CombinedParserTools: enum_label
 
-using CombinedParserTools.Tokens
-import CombinedParserTools.Tokens: delimiter
+import CombinedParserTools: Line
+
 OrgLine = Line{NamedString, LineContent}
+struct Link{L,D} <: AbstractToken
+    link::L
+    description::D
+end
+Link(x::Pair) = Link(x.first, x.second)
+
 
 number = !!re"[1-9][0-9]*"
 whitespace = whitespace_horizontal
 indentation = whitespace_maybe
-emptyline = !!(whitespace_maybe*lineend)
+emptyline = !!(whitespace_maybe*at_lineend)
 ############################################################
 ## Org Mode Tuple Types 
 
@@ -59,8 +69,28 @@ emptyline = !!(whitespace_maybe*lineend)
 
 # KEYWORD is a TODO keyword, which has to belong to the list defined in org-todo-keywords-1. Case is significant.
 ## TODO function
+@with_names priority = Sequence(2,"[#",!re"[A-Z0-9]",re"\] ?")
+headline(todo::Vector{<:AbstractString}, a...; kw...) =
+    headline(map(Symbol, !Either(todo)), a...; kw...) 
 
-import CombinedParserTools.Tokens: tokenstring
+
+headline(todo::CombinedParser=!Repeat1(ValueIn(isuppercase)), content = !Repeat(CharNotIn(":\n"))) =
+    Sequence(
+        # NamedTuple, 
+        :level => map(length,stars), whitespace,
+        :prio => Optional(Sequence(1,priority,whitespace); default = ""),
+        :todo => Optional(Sequence(1,todo,whitespace); default=""),
+        :title => Lazy(content),
+        :tags => Optional(
+            Sequence(
+                2,
+                whitespace_maybe,
+                tags); default=Symbol[]),
+        indentation,
+        at_lineend
+    )
+
+import CombinedParserTools: tokenstring
 
 
 lowersymbol(v) = lowercase(v)::String
@@ -106,15 +136,32 @@ function minutes(x,multipliers=reverse([365,24,60,1]))
     end
 end
 
-@with_names clockentry = (Sequence(
-    indentation,re"CLOCK: "i,
-    # 3
-    indentation,
-    :start => org_ts_regexp_both,
-    :stop => Optional(Sequence(2,"--",org_ts_regexp_both)),
-    :duration => Optional(Sequence(2,re" * => *",map(minutes,join(Repeat(TextParse.Numeric(Int)),":")))),
-    lineend;
-))
+clockentry = NamedParser(
+    :clockentry,
+    Sequence(
+        indentation,re"CLOCK: "i,
+        # 3
+        indentation,
+        :start => org_ts_regexp_both,
+        :stop => Optional(Sequence(2,"--",org_ts_regexp_both)),
+        :duration => Optional(Sequence(2,re" * => *",map(minutes,join(Repeat(TextParse.Numeric(Int)),":")))),
+        at_lineend;
+    ))
+
+# function Base.show(io::IO, t::Union{result_type(clockentry),result_type(clockentry),NamedTuple{(:start,:stop,:duration)}})
+#     print(io, "CLOCK: ",
+#           Dates.format(t.start,inactive_ts_format))
+#     if t.stop !== missing
+#         print(io, "--",
+#               Dates.format(t.stop,inactive_ts_format))
+#         if t.duration !== missing
+#             print(io, " => ",
+#                   div(t.duration, 60), ":",
+#                   lpad(t.duration % 60, 2, "0"))
+#         end
+#     end
+# end
+
 
 ts_formatf = TextParse.DateTimeToken(DateFormat("Y-mm-ddTHH:MM:SS","english"))
 
@@ -122,7 +169,8 @@ clockentryj = Sequence(
     indentation,":CLOCK: NamedTuple{(:start, :stop, :duration),Tuple{Dates.DateTime,Union{Missing, Dates.DateTime},Union{Missing, Int64}}}((Dates.DateTime(\"",
     :start => ts_formatf, "\"), Dates.DateTime(\"",
     :stop => Optional(ts_formatf), "\"), ",
-    :duration => Optional(TextParse.Numeric(Int)),"))", lineend)
+    :duration => Optional(TextParse.Numeric(Int)),"))", at_lineend)
+#:CLOCK: NamedTuple{(:start, :stop, :duration),Tuple{Dates.DateTime,Union{Missing, Dates.DateTime},Union{Missing, Int64}}}((Dates.DateTime("2020-10-26T10:18:00"), Dates.DateTime("2020-10-26T10:24:00"), 6))
 
 
 properties_parser = begin
@@ -132,22 +180,17 @@ properties_parser = begin
         # 3
         pname, ":", whitespace,
         # 6 
-        !inline, lineend) do v
+        !inline, at_lineend) do v
             Symbol(v[3])=>(v[6]::String)
         end
     Sequence(
         5,
-        indentation,re":PROPERTIES:"i, indentation, lineend,
+        indentation,re":PROPERTIES:"i, indentation, at_lineend,
         Repeat(property),
-        indentation,re":END:"i, indentation, lineend)
+        indentation,re":END:"i, indentation, at_lineend)
 end
 
-struct Link{L,D} <: AbstractToken
-    link::L
-    description::D
-end
-Link(x::Pair) = Link(x.first, x.second)
-import CombinedParserTools.Tokens: variable, value
+import CombinedParserTools: variable, value
 
 variable(x::Link) = x.link
 value(x::Link) = x.description
@@ -185,7 +228,7 @@ orglink = begin
                          !!re"[^][ \t\n\()<>]+",
                          !!Either(re"\([[:word:]0-9_]+\)",
                                   re"[^[:punct:] \t\n]|/"),
-                         lineend),
+                         at_lineend),
                      "")) do v
                          Link(v[2], v[4])
                      end
@@ -221,23 +264,31 @@ function orgtoken()
     orgt
 end
 
+
 function line_parsers(content)
+    enum_label = !re"(?:[0-9]{1,3}|[ivx]{1,6}|[[:alpha:]])[\.\)]"
     @with_names content_line = Sequence(
         OrgLine,
         !!re"[ \t]*", 
-        Repeat(content), !lineend) do v
+        Repeat(content), !at_lineend) do v
             OrgLine(NamedString[NamedString(:whitespace,v[1])], v[2], v[3])
         end;
+
+    @show result_type(content_line)
+    # content_line("hello\n")
+    # result_type(content_line)
 
     comm_hash = !re"#[^+]"
 
     @with_names comment = Sequence(
         OrgLine,
+        ## :indent =>
         !Sequence(
             indentation,
             comm_hash,
             whitespace_maybe),
-        Repeat(content), !lineend) do v
+        ## :tokens =>
+        Repeat(content), !at_lineend) do v
             OrgLine(NamedString[NamedString(:comment,v[1])],
                     v[2], v[3])
         end
@@ -250,7 +301,7 @@ function line_parsers(content)
     @with_names list_line = Sequence(
         OrgLine,
         list_item,
-        Repeat(content), !lineend) do v
+        Repeat(content), !at_lineend) do v
             OrgLine(NamedString[v[1]], v[2], v[3])
         end;
 
@@ -262,19 +313,21 @@ function line_parsers(content)
         map(
     OrgLine,
         Sequence(
+            # Paragraph{Token,LineContent},
             indentation,":",
             # 3
-            drawer_name,":",indentation, lineend,
+            drawer_name,":",indentation, at_lineend,
             # 7 
             Repeat_until(line_parser,indentation*":END:"),
             # Paragraph{Token,LineContent},
-            indentation, lineend)) do v
+            indentation, at_lineend)) do v
                 Line(
                     NamedString[ NamedString(:whitespace, v[1]) ],
                     LineContent[ Node(:drawer,
                                       Token[ Token(:orgdrawer, v[3]) ],
                                       v[7]) ])::OrgLine
             end
+    @show result_type(drawer)
     pushfirst!(line_parser, drawer)
 
     # Blocks
@@ -321,7 +374,7 @@ function line_parsers(content)
             re"#\+begin_"i,
             # 3
             !!drawer_name, Optional(Sequence(2,whitespace_horizontal, attributes)),
-            indentation, lineend),
+            indentation, at_lineend),
         OrgLine) do prefix
             nam = prefix[3]
             map(Repeat_until(
@@ -330,7 +383,7 @@ function line_parsers(content)
                     indentation,
                     re"#\+end_"i,
                     nam,
-                    indentation, lineend))
+                    indentation, at_lineend))
                 ) do v
                     as_line(Node(nam, prefix[4], v))
                 end
@@ -342,7 +395,7 @@ function line_parsers(content)
         map(OrgLine, Sequence(
             indentation,
             re"#\+name:"i, indentation,
-            map(Symbol,!inline), lineend,
+            map(Symbol,!inline), at_lineend,
             block)) do v
                 OrgLine(NamedString[],LineContent[TokenPair(v[4],v[6])])
             end
@@ -352,8 +405,14 @@ function line_parsers(content)
     Sequence(2, atlinestart, line_parser)
 end
 
+# wrap_line(v::Vector{Line{NamedString,T}},block_indent::NamedString...) where T =
+#     Line{NamedString,T}[ Line{NamedString,T}(
+#         NamedString[ block_indent..., x.prefix... ],
+#         x.tokens)
+#       for x in v ]
 
-import CombinedParsers.Regexp: lineend
+
+import CombinedParsers.Regexp: at_lineend
 @with_names planning_parser = 
     Sequence(#Pair{Symbol,String},
              Sequence(
@@ -363,39 +422,77 @@ import CombinedParsers.Regexp: lineend
                      caseless(Either("CLOSED","DEADLINE","SCHEDULED","SENT","CREATED"))),
                  ":"
              ), whitespace_maybe,
-             org_ts_regexp_both, Repeat(lineend)
+             org_ts_regexp_both, Repeat(at_lineend)
              ) do v
     Symbol(v[1])=>v[3]
     end
 
 
 
+# blocks = [named, block, drawer];
+
+# function make_paragraph(v)
+#     dump(v)
+#     L = OrgLine
+#     v_ = convert(Vector{L}, v )
+#     empty = Line([NamedString(:whitespace,"")], LineContent[],"\n")
+#     par_starts =
+#         [ i+1 for i = 1:(length(v_)-1)
+#           if v_[i]==empty ]
+#     return Vector{L}[ v_[(i==1 ? 1 : par_starts[i-1]):(i>lastindex(par_starts) ? lastindex(v_) : par_starts[i]-1) ]
+#              for i=1:(lastindex(par_starts)+1)
+#              ]
+# end
+
+# paragraphs(blocks, line_parsers) =
+#     map(
+#         Vector{Paragraph{NamedString,LineContent}},
+#         Repeat(
+#             ## make blocks single-entry paragraphs (for now)
+#             Repeat(
+#                 Sequence(
+#                     2,
+#                     atlinestart,
+#                     Either(blocks...,
+#                            map(v -> [v], Either(line_parsers...))
+#                            ))))
+#     ) do v
+#         dump(v)
+#         make_paragraph(filter(x->x!=Line([NamedString(:whitespace,"")], LineContent[]), vcat(vcat(v...)...)))
+#         # , log = true
+#         ## !! This works nice!
+#     end
+
 function paragraphs(v)
     R = Vector{OrgLine}[]
     for l in v
+        ## dump(l)
         emptyline = l.tokens==LineContent[Token(:whitespace,"\n")] 
         (isempty(R) || emptyline) && push!(R, OrgLine[])
         !emptyline && !isempty(l.tokens) && push!(R[end], l)
     end
+    # error()
     R
 end
 
+# noheadline = re"(?:\*+[^* \n\t][^\n]*|[^\n*][^\n]*|)"
 line = line_parsers(orgtoken())
 body_parser = Repeat(paragraphs,line)
 
 @with_names logbook_parser = Sequence(
     5,
-    indentation,re":LOGBOOK:"i,indentation, lineend,
+    #Vector{String},
+    indentation,re":LOGBOOK:"i,indentation, at_lineend,
     # 5
     Repeat_until(Either(clockentry, clockentryj, line),indentation*":END:"),
-    indentation, lineend)
+    indentation, at_lineend)
 
 keyword = map(Symbol,!re"[^\| \n]+")
 todo_def  = Sequence(
     re"#\+TODO:", whitespace_maybe,
     :todo => join(keyword, re" +"),
-    :done => Optional(Sequence(2,re" *\| *", join(keyword, re" +"))),
-    lineend)
+    :done => Optional(Sequence(2,re" *\| *", join(keyword, re" +")); default=[]),
+    at_lineend)
 
 WithFirst(first::Symbol, second) =
     map(with_name(first,second)) do v
@@ -420,7 +517,7 @@ global_property = Sequence(
     whitespace_maybe,"#+",
     NegativeLookahead(caseless(Either(noproperty))*":"),
     pname, ":", whitespace_maybe,
-    Sequence(1, !inline, NegativeLookbehind(" ")), whitespace_maybe, lineend) do v
+    Sequence(1, !inline, NegativeLookbehind(" ")), whitespace_maybe, at_lineend) do v
         Symbol(v[4])=>(v[7]::String)
     end
 
@@ -432,3 +529,19 @@ header = map(bykey,
                  WithFirst(:line, line))
              ))
 
+
+@with_names tag = map(Symbol, !re"[[:alnum:]_@#%]+")
+@with_names tags = Sequence(2,":", join(tag,":"),":")
+
+title_tags = Sequence(
+    :title => Lazy(Repeat(orgtoken())),
+    :tags => Optional(
+        Sequence(
+            2,
+            whitespace_horizontal,
+            tags); default = []),
+    AtEnd())
+
+
+
+end

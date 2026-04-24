@@ -1,7 +1,7 @@
 name = "OrgParser"
 uuid = "0427ab5f-b175-4e9a-ab70-a391434b1bb6"
-authors = ["Gregor Kappler"]
 version = "0.1.0"
+authors = ["Gregor Kappler"]
 
 [deps]
 AbstractTrees = "1520ce14-60c1-5f80-bbc7-55ef81b5835c"

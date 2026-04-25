@@ -1,11 +1,12 @@
 
 export body_fields
-body_fields(o) = [ t.name => t.value
-                for p in o.body
-                for l in p
-                for t in l.tokens ## trycatch? assumes all lines!!!
-                if t isa Token && !(t.name in [:literal, :delimiter])  ]
 
+# ∇ THE DEFENSIVE FIX: Safe comprehension filtering without exception handling overhead.
+body_fields(o) = [ t.name => t.value
+                for p in o.body if p isa AbstractArray
+                for l in p if hasproperty(l, :tokens)
+                for t in l.tokens
+                if t isa Token && !(t.name in [:literal, :delimiter]) ]
 
 function _haskey(k::K, x::Vector{<:Pair{K}}) where K
     for e in x
@@ -41,11 +42,5 @@ end
 Base.getindex(x::OrgEntry, property::Symbol, a...) =
     _getindex(x.properties, property, a...)
 
-Base.getindex(x::AbstractTrie{Int,OrgEntry}, property::Symbol, a...) =
-    getindex(get(x), property, a...)
-
 Base.setindex!(x::OrgEntry, v, property::Symbol) =
     _setindex!(x.properties, v, property)
-
-Base.setindex!(x::AbstractTrie{Int,OrgEntry}, v, property::Symbol) =
-    setindex!(get(x), v, property)

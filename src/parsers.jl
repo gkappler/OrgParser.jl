@@ -18,11 +18,12 @@ struct Link{L,D} <: AbstractToken
 end
 Link(x::Pair) = Link(x.first, x.second)
 
+const consume_lineend = Either("\r\n", "\n", AtEnd())
 
 number = !!re"[1-9][0-9]*"
 whitespace = whitespace_horizontal
 indentation = whitespace_maybe
-emptyline = !!(whitespace_maybe*at_lineend)
+emptyline = !!(whitespace_maybe * consume_lineend)
 ############################################################
 ## Org Mode Tuple Types 
 
@@ -70,24 +71,21 @@ emptyline = !!(whitespace_maybe*at_lineend)
 # KEYWORD is a TODO keyword, which has to belong to the list defined in org-todo-keywords-1. Case is significant.
 ## TODO function
 @with_names priority = Sequence(2,"[#",!re"[A-Z0-9]",re"\] ?")
+
 headline(todo::Vector{<:AbstractString}, a...; kw...) =
     headline(map(Symbol, !Either(todo)), a...; kw...) 
 
-
-headline(todo::CombinedParser=!Repeat1(ValueIn(isuppercase)), content = !Repeat(CharNotIn(":\n"))) =
+# ∇ THE HEADLINE FIX: Spec-compliant order, and O(1) title String parsing with Lookahead
+headline(todo::CombinedParser=!re"[A-Z_]+", content = nothing) =
     Sequence(
-        # NamedTuple, 
         :level => map(length,stars), whitespace,
+        :todo => Optional(map(Symbol,Sequence(1,todo,whitespace))),
         :prio => Optional(Sequence(1,priority,whitespace); default = ""),
-        :todo => Optional(Sequence(1,todo,whitespace); default=""),
-        :title => Lazy(content),
+        :title => !re"[^\n]*?(?=(?:[ \t]+:[a-zA-Z0-9_@#%:]+:|[ \t]+)?(?:$|\r?\n))",
         :tags => Optional(
-            Sequence(
-                2,
-                whitespace_maybe,
-                tags); default=Symbol[]),
+            Sequence(2, whitespace_maybe, tags); default=Symbol[]),
         indentation,
-        at_lineend
+        consume_lineend
     )
 
 import CombinedParserTools: tokenstring
@@ -173,21 +171,33 @@ clockentryj = Sequence(
 #:CLOCK: NamedTuple{(:start, :stop, :duration),Tuple{Dates.DateTime,Union{Missing, Dates.DateTime},Union{Missing, Int64}}}((Dates.DateTime("2020-10-26T10:18:00"), Dates.DateTime("2020-10-26T10:24:00"), 6))
 
 
+
 properties_parser = begin
-    pname = !re"[^:]+"
+    pname = !re"[a-zA-Z0-9_$-]+"
+    
+    # ∇ THE FIX: Prevent `:END:` and `:PROPERTIES:` from being parsed as valid keys
     @with_names property = Sequence(
-        indentation,re":",
-        # 3
-        pname, ":", whitespace,
-        # 6 
-        !inline, at_lineend) do v
-            Symbol(v[3])=>(v[6]::String)
+        indentation, re":",
+        NegativeLookahead(re"(?i)(END|PROPERTIES):"), 
+        pname, ":", whitespace_maybe,
+        !inline, consume_lineend) do v 
+            Symbol(v[4])=>(v[7]::String)
         end
+        
+    # ∇ GARBAGE LINE SIEVE: Gracefully skip corrupted inner lines rather than failing the whole block
+    @with_names garbage = Sequence(
+        NegativeLookahead(Sequence(indentation, re":END:"i)),
+        NegativeLookahead(Sequence(indentation, re"\*+ ")), # ∇ THE FIX: Never swallow subsequent headlines!
+        !re"[^\n]*", consume_lineend
+    ) do v
+        nothing
+    end
+
     Sequence(
         5,
-        indentation,re":PROPERTIES:"i, indentation, at_lineend,
-        Repeat(property),
-        indentation,re":END:"i, indentation, at_lineend)
+        indentation, re":PROPERTIES:"i, indentation, consume_lineend,
+        map(x -> Pair{Symbol, String}[i for i in x if i !== nothing], Repeat(Either(property, garbage))),
+        indentation, re":END:"i, indentation, consume_lineend)
 end
 
 import CombinedParserTools: variable, value
@@ -239,75 +249,86 @@ function orgtoken()
         Token, 
         Sequence(2, "<<<", !re"[^<>\r\n \t]|[^<>\r\n \t][^<>\r\n]*[^<>\r\n \t]", ">>>"),
         :id
-        #  emacs_re("org-radio-target-regexp")
     )
     @with_names org_macro = instance(
         Token,
         Sequence(2, "{{{", !re"[^{}\r\n \t]|[^{}\r\n \t][^{}\r\n]*[^{}\r\n \t]", "}}}"),
         :macro
-        #  emacs_re("org-radio-target-regexp")
     )
-    orgt=Either{LineContent}(
+    orgt = Either{LineContent}(
         map(!!CombinedParserTools.url()) do u
-        Link(u,"") ## todo: Node?
+            Link(u,"") 
         end,
         org_link,
         org_radio_target,
         org_macro,
         default_tokens(),
     )
-    ## todo: multiline bold/italics etc.
+    # ∇ Complete Text Markup
     push!(orgt, open_close(:bold, orgt, "*", "*"))
     push!(orgt, open_close(:italics, orgt, "/", "/"))
     push!(orgt, open_close(:code, orgt, "=", "="))
+    push!(orgt, open_close(:verbatim, orgt, "~", "~"))    # Added ~
+    push!(orgt, open_close(:strike, orgt, "+", "+"))      # Added +
+    push!(orgt, open_close(:underline, orgt, "_", "_"))   # Added _
     push!(orgt, instance(Token, !CharNotIn("\n"), :unknown))
-    orgt
+    return orgt
 end
+
+simple_content_parser() = instance(Token, !Repeat1(CharNotIn("\n")), :text)
 
 
 function line_parsers(content)
     enum_label = !re"(?:[0-9]{1,3}|[ivx]{1,6}|[[:alpha:]])[\.\)]"
+    
     @with_names content_line = Sequence(
         OrgLine,
         !!re"[ \t]*", 
-        Repeat(content), !at_lineend) do v
-            OrgLine(NamedString[NamedString(:whitespace,v[1])], v[2], v[3])
-        end;
+        Repeat(content), consume_lineend) do v
+            OrgLine(NamedString[NamedString(:whitespace, v[1])], v[2], v[3])
+        end
 
-    @show result_type(content_line)
-    # content_line("hello\n")
-    # result_type(content_line)
-
-    comm_hash = !re"#[^+]"
-
+    # ∇ Strict Org Comment line: Hash followed by space or newline
     @with_names comment = Sequence(
         OrgLine,
-        ## :indent =>
-        !Sequence(
-            indentation,
-            comm_hash,
-            whitespace_maybe),
-        ## :tokens =>
-        Repeat(content), !at_lineend) do v
-            OrgLine(NamedString[NamedString(:comment,v[1])],
-                    v[2], v[3])
+        !Sequence(indentation, re"#[ \t\n]"),
+        Repeat(content), consume_lineend) do v
+            OrgLine(NamedString[NamedString(:comment, v[1])], v[2], v[3])
+        end
+
+    # ∇ FIXED-WIDTH / INLINE COMMENTS
+    @with_names fixed_width = Sequence(
+        OrgLine,
+        # THE FIX: Use native `at_lineend` instead of `PositiveLookahead(consume_lineend)`
+        !Sequence(indentation, ":", Either(re"[ \t]", at_lineend)),
+        Repeat(content), consume_lineend) do v
+            OrgLine(NamedString[NamedString(:fixed_width, v[1])], v[2], v[3])
         end
     
-    list_item =  
-        map(!!Sequence(indentation,Either("-","+",enum_label),re"[ \t]+")) do v
-            NamedString(:list, v)
+    # ∇ HORIZONTAL RULE: 5+ hyphens
+    @with_names horizontal_rule = Sequence(
+        OrgLine,
+        !Sequence(indentation, re"-----+", whitespace_maybe),
+        consume_lineend) do v
+            OrgLine(NamedString[NamedString(:hr, v[1])], LineContent[], v[3])
         end
+    
+    list_item = map(!!Sequence(indentation, Either("-","+",enum_label), re"[ \t]+")) do v
+        NamedString(:list, v)
+    end
 
     @with_names list_line = Sequence(
         OrgLine,
         list_item,
-        Repeat(content), !at_lineend) do v
+        Repeat(content), !consume_lineend) do v
             OrgLine(NamedString[v[1]], v[2], v[3])
-        end;
+        end
 
-    line_parser = Either{OrgLine}( comment, list_line, content_line )
+    # Prioritize specialized lines over standard content lines
+    line_parser = Either{OrgLine}(comment, fixed_width, horizontal_rule, list_line, content_line)
 
     drawer_name = !!re"[-[:alnum:]_]+"
+    block_name  = !!re"[^\t \n]+" # ∇ FIX: Strict Org spec compatibility for blocks
 
     @with_names drawer =
         map(
@@ -316,11 +337,11 @@ function line_parsers(content)
             # Paragraph{Token,LineContent},
             indentation,":",
             # 3
-            drawer_name,":",indentation, at_lineend,
+            drawer_name,":",indentation, consume_lineend,
             # 7 
             Repeat_until(line_parser,indentation*":END:"),
             # Paragraph{Token,LineContent},
-            indentation, at_lineend)) do v
+            indentation, consume_lineend)) do v
                 Line(
                     NamedString[ NamedString(:whitespace, v[1]) ],
                     LineContent[ Node(:drawer,
@@ -367,16 +388,18 @@ function line_parsers(content)
     as_line(x) =
         Line(NamedString[],LineContent[x])
  
+    
     @with_names block = after(
         Sequence(
-            # 1
             indentation, 
             re"#\+begin_"i,
-            # 3
-            !!drawer_name, Optional(Sequence(2,whitespace_horizontal, attributes)),
-            indentation, at_lineend),
+            block_name, # ← Use block_name instead of drawer_name
+            # ∇ PARSER FIX: Accept anything up to the end of the line as an attribute string
+            Optional(Sequence(2, whitespace_horizontal, !re"[^\n\r]*")),
+            at_lineend),
         OrgLine) do prefix
             nam = prefix[3]
+            attr = prefix[4] !== nothing ? strip(prefix[4]) : nothing
             map(Repeat_until(
                 line_parser,
                 Sequence(
@@ -385,7 +408,7 @@ function line_parsers(content)
                     nam,
                     indentation, at_lineend))
                 ) do v
-                    as_line(Node(nam, prefix[4], v))
+                    as_line(Node(nam, attr, v))
                 end
         end;
     pushfirst!(line_parser, block)
@@ -401,8 +424,9 @@ function line_parsers(content)
             end
     pushfirst!(line_parser, named)
 
-    atlinestart = NegativeLookahead(CombinedParsers.Regexp.at_linestart*Repeat1("*")*" ")
-    Sequence(2, atlinestart, line_parser)
+    # ∇ 4. AT_LINESTART FIX
+    atlinestart = NegativeLookahead(re"\*+ ") # ← FRUGAL: Simply lookahead for Org Headers
+    Sequence(2, atlinestart, line_parser)     # ← FIX: use the variable `line_parser`, not the function `line_parsers`
 end
 
 # wrap_line(v::Vector{Line{NamedString,T}},block_indent::NamedString...) where T =

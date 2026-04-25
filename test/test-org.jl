@@ -106,6 +106,9 @@ end
         """
         # ∇ FIX: Rely on native parser recovery (AtEnd()), not regex pre-passes.
         ast = @test_parse_or_trace OrgParser.fast_orgparser() broken_doc
+
+        dump(ast)
+        
         props = Dict(ast[1].entry.properties)
         @test props[:MISSING_END] == "true"
         @test occursin("Some content that broke the drawer", OrgParser.extract_text(ast[1].entry.body))
@@ -119,17 +122,17 @@ end
         # ∇ FIX: The text is immediately on line 1, not line 2.
         line_tokens = body_lines[1].tokens 
         
-        bold_idx = findfirst(t -> t isa CombinedParserTools.TokenPair && t.key == :bold, line_tokens)
-        italic_idx = findfirst(t -> t isa CombinedParserTools.TokenPair && t.key == :italics, line_tokens)
-        
+        bold_idx = findfirst(t -> t isa OrgBold, line_tokens)
+        italic_idx = findfirst(t -> t isa OrgItalic, line_tokens)
+
         @test bold_idx !== nothing
         @test italic_idx !== nothing
         
         if bold_idx !== nothing
-            @test OrgParser.extract_text(line_tokens[bold_idx].value) == "bold" 
+            @test OrgParser.extract_text(line_tokens[bold_idx].children) == "bold" 
         end
         if italic_idx !== nothing
-            @test OrgParser.extract_text(line_tokens[italic_idx].value) == "italic"
+            @test OrgParser.extract_text(line_tokens[italic_idx].children) == "italic"
         end
 
         # Block Attributes Identity Check
@@ -138,8 +141,9 @@ end
         block_line = ast_src[1].entry.body[1][1] 
         src_node = block_line.tokens[1]
         
-        @test src_node.name == :SRC
-        @test src_node.attributes[1] == "python :results output" 
+        # ∇ FIX: Assert against the strongly-typed domain properties
+        @test uppercase(src_node.name) == "SRC"
+        @test src_node.parameters == "python :results output" 
         
         # List Prefix parsing
         doc_list = "* AI\n- [ ] Todo item\n- [X] Done item\n"

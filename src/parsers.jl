@@ -79,6 +79,7 @@ clockentryj = Sequence(
     :stop => Optional(ts_formatf), "\"), ",
     :duration => Optional(TextParse.Numeric(Int)),"))", at_lineend)
 
+
 properties_parser = begin
     pname = !re"[a-zA-Z0-9_$-]+"
     @with_names property = Sequence(
@@ -87,15 +88,15 @@ properties_parser = begin
             Symbol(v[4])=>(v[7]::String)
         end
         
-    # ∇ FIX: Organic Error Recovery for Properties.
-    # If a line is NOT a property (and not an empty line), we assume the drawer implicitly closed.
-    # This correctly delegates the remaining text to the body parser.
     @with_names prop_emptyline = map(x -> nothing, emptyline)
-
+    
+    # ∇ FIX: Organic Auto-Sealing. Stops immediately on non-properties.
     Sequence(
         5, indentation, re":PROPERTIES:"i, indentation, consume_lineend,
-        map(x -> Pair{Symbol, String}[i for i in x if i !== nothing], Repeat(Either(property, prop_emptyline))),
-        Optional(Sequence(indentation, re":END:"i, indentation, consume_lineend)))
+        map(x -> Pair{Symbol, String}[i for i in x if i !== nothing], 
+            Repeat(Either(property, prop_emptyline))),
+        Optional(Sequence(indentation, re":END:"i, indentation, consume_lineend))
+    )
 end
 
 import CombinedParserTools: variable, value
@@ -114,29 +115,29 @@ orglink = begin
             end
 end
 
+import ..OrgParser: OrgBold, OrgItalic, OrgCode, OrgVerbatim, OrgStrike, OrgUnderline
+import ..OrgParser: OrgDrawer, OrgBlock, OrgDynamicBlock
+
 function orgtoken()
     @with_names org_radio_target = instance(Token, !Sequence("<<<", !re"[^<>\r\n \t]|[^<>\r\n \t][^<>\r\n]*[^<>\r\n \t]", ">>>"), :id)
     @with_names org_target = instance(Token, !Sequence("<<", !re"[^<>\r\n \t]+", ">>"), :target)
     @with_names org_macro = instance(Token, !Sequence("{{{", !re"[^{}\r\n \t]|[^{}\r\n \t][^{}\r\n]*[^{}\r\n \t]", "}}}"), :macro)
     @with_names org_fn_ref = instance(Token, !Sequence("[fn:", !re"[-_[:alnum:]]*", Optional(Sequence(":", !re"[^\]]+")), "]"), :footnote_ref)
 
-    # ∇ FIX: REMOVE `default_tokens()` from the initial array so it can be pushed LAST!
     orgt = Either{LineContent}(
         map(!!CombinedParserTools.url()) do u; Link(u,""); end,
         org_link, org_radio_target, org_target, org_macro, org_fn_ref
     )
     
-    # Push high-priority formatters first
-    push!(orgt, open_close(:bold, orgt, "*", "*"))
-    push!(orgt, open_close(:italics, orgt, "/", "/"))
-    push!(orgt, open_close(:code, orgt, "=", "="))
-    push!(orgt, open_close(:verbatim, orgt, "~", "~"))
-    push!(orgt, open_close(:strike, orgt, "+", "+"))
-    push!(orgt, open_close(:underline, orgt, "_", "_"))
+    # ∇ FIX: Map instantly to strongly typed Julian domain representations!
+    push!(orgt, map(x -> OrgBold(x.value), open_close(:bold, orgt, "*", "*")))
+    push!(orgt, map(x -> OrgItalic(x.value), open_close(:italics, orgt, "/", "/")))
+    push!(orgt, map(x -> OrgCode(x.value), open_close(:code, orgt, "=", "=")))
+    push!(orgt, map(x -> OrgVerbatim(x.value), open_close(:verbatim, orgt, "~", "~")))
+    push!(orgt, map(x -> OrgStrike(x.value), open_close(:strike, orgt, "+", "+")))
+    push!(orgt, map(x -> OrgUnderline(x.value), open_close(:underline, orgt, "_", "_")))
     
-    # ∇ FIX: Fallback plain text matcher goes AFTER formatters!
     push!(orgt, default_tokens())
-    
     push!(orgt, instance(Token, !CharNotIn("\n"), :unknown))
     return orgt
 end
@@ -169,8 +170,8 @@ function line_parsers(content)
     block_name  = !!re"[^\t \n]+"
 
     # ∇ FIX: Lenient Drawers accepting EOF natively
-    @with_names drawer = map(OrgLine, Sequence(indentation,":", drawer_name,":",indentation, consume_lineend, Repeat_until(line_parser, Either(Sequence(indentation, re":END:"i, indentation, consume_lineend), AtEnd())))) do v
-        Line(NamedString[NamedString(:whitespace, v[1])], LineContent[Node(:drawer, Token[Token(:orgdrawer, v[3])], v[7])])::OrgLine
+    @with_names drawer = map(OrgLine, Sequence(indentation, ":", drawer_name, ":", indentation, consume_lineend, Repeat(line_parser), Optional(Sequence(indentation, re":END:"i, indentation, consume_lineend)))) do v
+        Line(NamedString[NamedString(:whitespace, v[1])], LineContent[OrgDrawer(v[3], v[7])])::OrgLine
     end
     pushfirst!(line_parser, drawer)
 
@@ -178,24 +179,32 @@ function line_parsers(content)
     attributes = join(attribute_parser, whitespace_horizontal)
     as_line(x) = Line(NamedString[],LineContent[x])
  
-    # ∇ FIX: Lenient Blocks accepting EOF natively
+    # ∇ NEW: Fast raw string capture for verbatim blocks
+    @with_names raw_line = Sequence(map(x->LineContent[Token(:text, x)], !!re"[^\n\r]*"), consume_lineend) do v
+        OrgLine(NamedString[], v[1], v[2])
+    end
+
     @with_names block = after(Sequence(indentation, re"#\+begin_"i, block_name, Optional(Sequence(2, whitespace_horizontal, !re"[^\n\r]*")), at_lineend), OrgLine) do prefix
         nam = prefix[3]
         attr_val = prefix[4]
-        attr = (isnothing(attr_val) || ismissing(attr_val)) ? nothing : strip(string(attr_val))
-        map(Repeat_until(line_parser, Either(Sequence(indentation, re"#\+end_"i, nam, indentation, at_lineend), AtEnd()))) do v
-            as_line(Node(Symbol(nam), attr === nothing ? String[] : String[attr], v))
+        attr = (isnothing(attr_val) || ismissing(attr_val)) ? "" : strip(string(attr_val))
+        
+        # ∇ FIX: Switch parser dynamically. SRC/EXAMPLE blocks are strictly verbatim!
+        inner_parser = lowercase(nam) in ("src", "example", "export") ? raw_line : line_parser
+        
+        map(Repeat_until(inner_parser, Either(Sequence(indentation, re"#\+end_"i, nam, indentation, at_lineend), AtEnd()))) do v
+            as_line(OrgBlock(nam, attr, v))
         end
     end;
+
     pushfirst!(line_parser, block)
     
-    # ∇ FIX: Lenient Dynamic Blocks accepting EOF natively
     @with_names dynamic_block = after(Sequence(indentation, re"#\+begin:[ \t]+"i, block_name, Optional(Sequence(2, whitespace_horizontal, !re"[^\n\r]*")), at_lineend), OrgLine) do prefix
         nam = prefix[3]
         attr_val = prefix[4]
-        attr = (isnothing(attr_val) || ismissing(attr_val)) ? nothing : strip(string(attr_val))
+        attr = (isnothing(attr_val) || ismissing(attr_val)) ? "" : strip(string(attr_val))
         map(Repeat_until(line_parser, Either(Sequence(indentation, re"#\+end:"i, indentation, at_lineend), AtEnd()))) do v
-            as_line(Node(Symbol("dynamic_" * nam), attr === nothing ? String[] : String[attr], v))
+            as_line(OrgDynamicBlock(nam, attr, v))
         end
     end;
     pushfirst!(line_parser, dynamic_block)

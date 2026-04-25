@@ -5,7 +5,38 @@ using Markdown
 using CombinedParsers
 using CombinedParsers.Regexp
 using CombinedParserTools
-import CombinedParserTools: Line, TokenPair
+
+import CombinedParserTools: AbstractToken, Node, TokenPair
+
+export AbstractOrgNode, AbstractOrgInline, AbstractOrgBlock
+abstract type AbstractOrgNode <: AbstractToken end
+abstract type AbstractOrgInline <: AbstractOrgNode end
+abstract type AbstractOrgBlock <: AbstractOrgNode end
+
+export OrgBold, OrgItalic, OrgCode, OrgVerbatim, OrgStrike, OrgUnderline
+struct OrgBold <: AbstractOrgInline; children::Any; end
+struct OrgItalic <: AbstractOrgInline; children::Any; end
+struct OrgCode <: AbstractOrgInline; children::Any; end
+struct OrgVerbatim <: AbstractOrgInline; children::Any; end
+struct OrgStrike <: AbstractOrgInline; children::Any; end
+struct OrgUnderline <: AbstractOrgInline; children::Any; end
+
+
+export OrgDrawer, OrgBlock, OrgDynamicBlock
+struct OrgDrawer <: AbstractOrgBlock
+    name::String
+    children::Any
+end
+struct OrgBlock <: AbstractOrgBlock
+    name::String
+    parameters::String
+    children::Any
+end
+struct OrgDynamicBlock <: AbstractOrgBlock
+    name::String
+    parameters::String
+    children::Any
+end
 
 export ID
 struct ID; id::String; end
@@ -58,43 +89,68 @@ end
 
 import CombinedParserTools: Node
 
-function extract_token(t)
-    if t isa Link
-        return isempty(t.description) ? "[[$(t.link)]]" : "[[$(t.link)][$(t.description)]]"
-    elseif t isa TokenPair
-        if t.key in (:bold, :italics, :code, :verbatim, :strike, :underline)
-            marker = Dict(:bold => "*", :italics => "/", :code => "=", :verbatim => "~", :strike => "+", :underline => "_")[t.key]
-            return marker * extract_text(t.value) * marker
-        else
-            return extract_text(t.value)
-        end
-    elseif t isa Node
-        if t.name == :drawer && !isempty(t.attributes)
-            drawer_name = value(t.attributes[1])
-            content = extract_text(t.children)
-            return ":$(drawer_name):\n$(content)\n:END:"
-        elseif startswith(string(t.name), "dynamic_")
-            dyn_name = replace(string(t.name), r"^dynamic_" => "")
-            attr_val = isempty(t.attributes) ? "" : strip(string(t.attributes[1]))
-            attr = isempty(attr_val) ? "" : " " * attr_val
-            content = extract_text(t.children)
-            return "#+BEGIN: $(dyn_name)$(attr)\n$(content)\n#+END:"
-        elseif t.name in (:bold, :italics, :code, :verbatim, :strike, :underline)
-            marker = Dict(:bold => "*", :italics => "/", :code => "=", :verbatim => "~", :strike => "+", :underline => "_")[t.name]
-            return marker * extract_text(t.children) * marker
-        else
-            attr_val = isempty(t.attributes) ? "" : strip(string(t.attributes[1]))
-            attr = isempty(attr_val) ? "" : " " * attr_val
-            content = extract_text(t.children)
-            return "#+BEGIN_$(t.name)$(attr)\n$(content)\n#+END_$(t.name)"
-        end
-    elseif hasproperty(t, :value)
-        return string(t.value)
-    elseif hasproperty(t, :string)
-        return string(t.string)
-    end
-    return string(t)
+# ∇ EXTRACT TEXT VIA MULTIPLE DISPATCH
+extract_token(t::AbstractString) = string(t)
+extract_token(t::Token) = string(t.value)
+extract_token(t::NamedString) = string(t.value)
+function extract_text(entry::OrgEntry)::String
+    buf = IOBuffer()
+    show(buf, MIME("text/org"), entry)
+    return String(take!(buf))
 end
+
+function extract_text(node::OrgNode)::String
+    buf = IOBuffer()
+    show(buf, MIME("text/org"), node)
+    return String(take!(buf))
+end
+function extract_token(t::Link)
+    isempty(t.description) ? "[[$(t.link)]]" : "[[$(t.link)][$(t.description)]]"
+end
+
+# Strongly-typed Domain Models
+extract_token(t::OrgBold)      = "*" * extract_text(t.children) * "*"
+extract_token(t::OrgItalic)    = "/" * extract_text(t.children) * "/"
+extract_token(t::OrgCode)      = "=" * extract_text(t.children) * "="
+extract_token(t::OrgVerbatim)  = "~" * extract_text(t.children) * "~"
+extract_token(t::OrgStrike)    = "+" * extract_text(t.children) * "+"
+extract_token(t::OrgUnderline) = "_" * extract_text(t.children) * "_"
+
+function extract_token(t::OrgDrawer)
+    # Organic auto-closure: naturally heals broken EOF drawers
+    ":$(t.name):\n$(extract_text(t.children))\n:END:"
+end
+
+function extract_token(t::OrgBlock)
+    attr = isempty(t.parameters) ? "" : " " * t.parameters
+    "#+BEGIN_$(t.name)$(attr)\n$(extract_text(t.children))\n#+END_$(t.name)"
+end
+
+function extract_token(t::OrgDynamicBlock)
+    attr = isempty(t.parameters) ? "" : " " * t.parameters
+    "#+BEGIN: $(t.name)$(attr)\n$(extract_text(t.children))\n#+END:"
+end
+
+# Legacy Fallbacks (for safety during transition)
+function extract_token(t::TokenPair)
+    t.key in (:bold, :italics, :code, :verbatim, :strike, :underline) || return extract_text(t.value)
+    m = Dict(:bold=>"*", :italics=>"/", :code=>"=", :verbatim=>"~", :strike=>"+", :underline=>"_")[t.key]
+    return m * extract_text(t.value) * m
+end
+
+function extract_token(t::Node)
+    t.name == :drawer && !isempty(t.attributes) && return ":$(value(t.attributes[1])):\n$(extract_text(t.children))\n:END:"
+    t.name in (:bold, :italics, :code, :verbatim, :strike, :underline) && return extract_token(TokenPair(t.name, t.children))
+    
+    prefix = startswith(string(t.name), "dynamic_") ? "BEGIN: " : "BEGIN_"
+    b_name = replace(string(t.name), r"^dynamic_" => "")
+    attr = isempty(t.attributes) ? "" : " " * strip(string(t.attributes[1]))
+    end_tag = startswith(string(t.name), "dynamic_") ? "#+END:" : "#+END_$b_name"
+    
+    return "#+$prefix$(b_name)$(attr)\n$(extract_text(t.children))\n$end_tag"
+end
+
+extract_token(t) = hasproperty(t, :value) ? string(t.value) : (hasproperty(t, :string) ? string(t.string) : string(t))
 
 function extract_line(line)
     if hasproperty(line, :prefix) && hasproperty(line, :tokens)
@@ -286,31 +342,43 @@ end
 
 export to_markdown
 
-function org_inline_to_md(t)
-    if t isa Node
-        if t.name == :bold; return Markdown.Bold(org_inline_to_md_vec(t.children))
-        elseif t.name == :italics; return Markdown.Italic(org_inline_to_md_vec(t.children))
-        elseif t.name == :code || t.name == :verbatim; return Markdown.Code(extract_text(t.children))
-        elseif t.name == :strike || t.name == :underline; return Markdown.Bold(org_inline_to_md_vec(t.children))
-        else; return extract_token(t); end
-    elseif t isa TokenPair
-        if t.key == :bold; return Markdown.Bold(org_inline_to_md_vec(t.value))
-        elseif t.key == :italics; return Markdown.Italic(org_inline_to_md_vec(t.value))
-        elseif t.key == :code || t.key == :verbatim; return Markdown.Code(extract_text(t.value))
-        elseif t.key == :strike || t.key == :underline; return Markdown.Bold(org_inline_to_md_vec(t.value))
-        else; return extract_text(t.value); end
-    elseif t isa Link
-        desc = isempty(t.description) ? t.link : t.description
-        return Markdown.Link(Any[desc], t.link)
-    elseif hasproperty(t, :value); return string(t.value)
-    elseif hasproperty(t, :string); return string(t.string)
-    end
-    return string(t)
+# ∇ MARKDOWN PROJECTION VIA MULTIPLE DISPATCH
+org_inline_to_md_vec(args::AbstractVector) = Any[org_inline_to_md(a) for a in args]
+org_inline_to_md_vec(args) = Any[org_inline_to_md(args)]
+
+org_inline_to_md(t::AbstractString) = string(t)
+org_inline_to_md(t::Token) = string(t.value)
+org_inline_to_md(t::NamedString) = string(t.value)
+
+org_inline_to_md(t::Link) = Markdown.Link(Any[isempty(t.description) ? t.link : t.description], t.link)
+
+org_inline_to_md(t::OrgBold) = Markdown.Bold(org_inline_to_md_vec(t.children))
+org_inline_to_md(t::OrgItalic) = Markdown.Italic(org_inline_to_md_vec(t.children))
+org_inline_to_md(t::OrgStrike) = Markdown.Bold(org_inline_to_md_vec(t.children))
+org_inline_to_md(t::OrgUnderline) = Markdown.Bold(org_inline_to_md_vec(t.children))
+org_inline_to_md(t::OrgCode) = Markdown.Code(extract_text(t.children))
+org_inline_to_md(t::OrgVerbatim) = Markdown.Code(extract_text(t.children))
+
+# Legacy fallback
+function org_inline_to_md(t::Node)
+    t.name == :bold && return Markdown.Bold(org_inline_to_md_vec(t.children))
+    t.name == :italics && return Markdown.Italic(org_inline_to_md_vec(t.children))
+    t.name in (:code, :verbatim) && return Markdown.Code(extract_text(t.children))
+    t.name in (:strike, :underline) && return Markdown.Bold(org_inline_to_md_vec(t.children))
+    return extract_token(t)
 end
 
-function org_inline_to_md_vec(args)
-    args isa AbstractVector ? Any[org_inline_to_md(a) for a in args] : Any[org_inline_to_md(args)]
+function org_inline_to_md(t::TokenPair)
+    t.key == :bold && return Markdown.Bold(org_inline_to_md_vec(t.value))
+    t.key == :italics && return Markdown.Italic(org_inline_to_md_vec(t.value))
+    t.key in (:code, :verbatim) && return Markdown.Code(extract_text(t.value))
+    t.key in (:strike, :underline) && return Markdown.Bold(org_inline_to_md_vec(t.value))
+    return extract_text(t.value)
 end
+
+org_inline_to_md(t) = hasproperty(t, :value) ? string(t.value) : (hasproperty(t, :string) ? string(t.string) : string(t))
+
+
 
 function org_body_to_md_blocks(body)
     blocks = Any[]
@@ -325,7 +393,20 @@ function org_body_to_md_blocks(body)
             is_block = false
             if hasproperty(line, :tokens) && !isempty(line.tokens)
                 t1 = line.tokens[1]
-                if t1 isa Node && !(t1.name in (:bold, :italics, :code, :verbatim, :strike, :underline))
+                if t1 isa OrgBlock
+                    is_block = true
+                    !isempty(inline_els) && (inline_els[end] == "\n" && pop!(inline_els); push!(blocks, Markdown.Paragraph(copy(inline_els))); empty!(inline_els))
+                    
+                    lang = isempty(t1.parameters) ? "text" : t1.parameters
+                    code = extract_text(t1.children)
+                    if lowercase(t1.name) == "src"
+                        push!(blocks, Markdown.Code(lang, code))
+                    elseif lowercase(t1.name) == "quote"
+                        push!(blocks, Markdown.BlockQuote(Any[Markdown.Paragraph(Any[code])]))
+                    else
+                        push!(blocks, Markdown.Code("org", extract_token(t1)))
+                    end
+                elseif t1 isa Node && !(t1.name in (:bold, :italics, :code, :verbatim, :strike, :underline))
                     is_block = true
                     
                     if !isempty(inline_els)

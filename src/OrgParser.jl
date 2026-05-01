@@ -6,12 +6,15 @@ using CombinedParsers
 using CombinedParsers.Regexp
 using CombinedParserTools
 
-import CombinedParserTools: AbstractToken, Node, TokenPair
+import CombinedParserTools: AbstractToken, Node, TokenPair, variable, value
 
 export AbstractOrgNode, AbstractOrgInline, AbstractOrgBlock
 abstract type AbstractOrgNode <: AbstractToken end
 abstract type AbstractOrgInline <: AbstractOrgNode end
 abstract type AbstractOrgBlock <: AbstractOrgNode end
+
+CombinedParserTools.variable(::AbstractOrgNode) = nothing
+CombinedParserTools.value(x::AbstractOrgNode) = extract_text(x)
 
 export OrgBold, OrgItalic, OrgCode, OrgVerbatim, OrgStrike, OrgUnderline
 struct OrgBold <: AbstractOrgInline; children::Any; end
@@ -105,7 +108,7 @@ function extract_text(node::OrgNode)::String
     return String(take!(buf))
 end
 function extract_token(t::Link)
-    isempty(t.description) ? "[[$(t.link)]]" : "[[$(t.link)][$(t.description)]]"
+    t.description === missing || isempty(t.description) ? "[[$(t.link)]]" : "[[$(t.link)][$(t.description)]]"
 end
 
 # Strongly-typed Domain Models
@@ -162,7 +165,7 @@ function extract_line(line)
 end
 
 function extract_text(body)::String
-    body isa AbstractString && return strip(body)
+    body isa AbstractString && return chomp(body)
     buf = IOBuffer()
     if body isa AbstractArray
         for par in body
@@ -177,7 +180,11 @@ function extract_text(body)::String
     else
         print(buf, extract_token(body))
     end
-    return strip(String(take!(buf)))
+    
+    # ∇ FIX: Preserve holy verbatim block whitespace! 
+    # Use rstrip to remove only the trailing lines `println` generates.
+    res = String(take!(buf))
+    return rstrip(res, ['\n', '\r'])
 end
 
 export PROPERTY_ORDER, write_properties
@@ -237,7 +244,7 @@ get_raw_parser(; fast::Bool=true) = fast ? STATIC_DOC_PARSER_FAST : STATIC_DOC_P
 export orgparser, fast_orgparser
 
 function orgparser(; todo_keywords=String["TODO", "DONE", "PENDING", "ACTIVE", "COMPLETED", "FAILED"], fast::Bool=true)
-    return function(text::String)
+    return function(text::AbstractString)
         parser = get_raw_parser(; fast=fast)
         parsed_doc = parser(text)
         head = parsed_doc.header
@@ -328,7 +335,7 @@ substitute(x::LinePrefix, kw) = LinePrefix(substitute(x.prefix,kw))
 export sanitize_and_warn
 
 export sanitize_and_warn
-function sanitize_and_warn(text::String)
+function sanitize_and_warn(text::AbstractString)
     # ∇ FIX: Organic Error Recovery implemented in parser combinators.
     # The sanitizer now strictly serves as a fast-pass logger for human overrides.
     lines = split(text, "\n")

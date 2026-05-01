@@ -147,21 +147,24 @@ simple_content_parser() = instance(Token, !Repeat1(CharNotIn("\n")), :text)
 function line_parsers(content)
     enum_label = !re"(?:[0-9]{1,3}|[ivx]{1,6}|[[:alpha:]])[\.\)]"
     
-    @with_names content_line = Sequence(OrgLine, !!re"[ \t]*", Repeat(content), consume_lineend) do v
-        OrgLine(NamedString[NamedString(:whitespace, v[1])], v[2], v[3])
+    # ∇ FIX: Prevent 0-byte consumption infinite loops at EOF!
+    not_at_end = NegativeLookahead(AtEnd())
+    
+    @with_names content_line = Sequence(OrgLine, not_at_end, !!re"[ \t]*", Repeat(content), consume_lineend) do v
+        OrgLine(NamedString[NamedString(:whitespace, v[2])], v[3], v[4])
     end
-    @with_names comment = Sequence(OrgLine, !Sequence(indentation, re"#[ \t\n]"), Repeat(content), consume_lineend) do v
-        OrgLine(NamedString[NamedString(:comment, v[1])], v[2], v[3])
+    @with_names comment = Sequence(OrgLine, not_at_end, !Sequence(indentation, re"#[ \t\n]"), Repeat(content), consume_lineend) do v
+        OrgLine(NamedString[NamedString(:comment, v[2])], v[3], v[4])
     end
-    @with_names fixed_width = Sequence(OrgLine, !Sequence(indentation, ":", Either(re"[ \t]", at_lineend)), Repeat(content), consume_lineend) do v
-        OrgLine(NamedString[NamedString(:fixed_width, v[1])], v[2], v[3])
+    @with_names fixed_width = Sequence(OrgLine, not_at_end, !Sequence(indentation, ":", Either(re"[ \t]", at_lineend)), Repeat(content), consume_lineend) do v
+        OrgLine(NamedString[NamedString(:fixed_width, v[2])], v[3], v[4])
     end
-    @with_names horizontal_rule = Sequence(OrgLine, !Sequence(indentation, re"-----+", whitespace_maybe), consume_lineend) do v
-        OrgLine(NamedString[NamedString(:hr, v[1])], LineContent[], v[3])
+    @with_names horizontal_rule = Sequence(OrgLine, not_at_end, !Sequence(indentation, re"-----+", whitespace_maybe), consume_lineend) do v
+        OrgLine(NamedString[NamedString(:hr, v[2])], LineContent[], v[4])
     end
     list_item = map(!!Sequence(indentation, Either("-","+",enum_label), re"[ \t]+")) do v; NamedString(:list, v); end
-    @with_names list_line = Sequence(OrgLine, list_item, Repeat(content), !consume_lineend) do v
-        OrgLine(NamedString[v[1]], v[2], v[3])
+    @with_names list_line = Sequence(OrgLine, not_at_end, list_item, Repeat(content), !consume_lineend) do v
+        OrgLine(NamedString[v[2]], v[3], v[4])
     end
 
     line_parser = Either{OrgLine}(comment, fixed_width, horizontal_rule, list_line, content_line)
@@ -169,7 +172,6 @@ function line_parsers(content)
     drawer_name = !!re"[-[:alnum:]_]+"
     block_name  = !!re"[^\t \n]+"
 
-    # ∇ FIX: Lenient Drawers accepting EOF natively
     @with_names drawer = map(OrgLine, Sequence(indentation, ":", drawer_name, ":", indentation, consume_lineend, Repeat(line_parser), Optional(Sequence(indentation, re":END:"i, indentation, consume_lineend)))) do v
         Line(NamedString[NamedString(:whitespace, v[1])], LineContent[OrgDrawer(v[3], v[7])])::OrgLine
     end
@@ -179,37 +181,33 @@ function line_parsers(content)
     attributes = join(attribute_parser, whitespace_horizontal)
     as_line(x) = Line(NamedString[],LineContent[x])
  
-    # ∇ NEW: Fast raw string capture for verbatim blocks
-    @with_names raw_line = Sequence(map(x->LineContent[Token(:text, x)], !!re"[^\n\r]*"), consume_lineend) do v
-        OrgLine(NamedString[], v[1], v[2])
+    @with_names raw_line = Sequence(not_at_end, map(x->LineContent[Token(:text, x)], !!re"[^\n\r]*"), consume_lineend) do v
+        OrgLine(NamedString[], v[2], v[3])
     end
 
-    @with_names block = after(Sequence(indentation, re"#\+begin_"i, block_name, Optional(Sequence(2, whitespace_horizontal, !re"[^\n\r]*")), at_lineend), OrgLine) do prefix
+    # ∇ FIX: Consume the newline directly in the prefix to prevent empty first lines!
+    @with_names block = after(Sequence(indentation, re"#\+begin_"i, block_name, Optional(Sequence(2, whitespace_horizontal, !re"[^\n\r]*")), consume_lineend), OrgLine) do prefix
         nam = prefix[3]
         attr_val = prefix[4]
         attr = (isnothing(attr_val) || ismissing(attr_val)) ? "" : strip(string(attr_val))
-        
-        # ∇ FIX: Switch parser dynamically. SRC/EXAMPLE blocks are strictly verbatim!
         inner_parser = lowercase(nam) in ("src", "example", "export") ? raw_line : line_parser
-        
-        map(Repeat_until(inner_parser, Either(Sequence(indentation, re"#\+end_"i, nam, indentation, at_lineend), AtEnd()))) do v
+        map(Repeat_until(inner_parser, Either(Sequence(indentation, re"#\+end_"i, nam, indentation, consume_lineend), AtEnd()))) do v
             as_line(OrgBlock(nam, attr, v))
         end
     end;
-
     pushfirst!(line_parser, block)
     
-    @with_names dynamic_block = after(Sequence(indentation, re"#\+begin:[ \t]+"i, block_name, Optional(Sequence(2, whitespace_horizontal, !re"[^\n\r]*")), at_lineend), OrgLine) do prefix
+    @with_names dynamic_block = after(Sequence(indentation, re"#\+begin:[ \t]+"i, block_name, Optional(Sequence(2, whitespace_horizontal, !re"[^\n\r]*")), consume_lineend), OrgLine) do prefix
         nam = prefix[3]
         attr_val = prefix[4]
         attr = (isnothing(attr_val) || ismissing(attr_val)) ? "" : strip(string(attr_val))
-        map(Repeat_until(line_parser, Either(Sequence(indentation, re"#\+end:"i, indentation, at_lineend), AtEnd()))) do v
+        map(Repeat_until(line_parser, Either(Sequence(indentation, re"#\+end:"i, indentation, consume_lineend), AtEnd()))) do v
             as_line(OrgDynamicBlock(nam, attr, v))
         end
     end;
     pushfirst!(line_parser, dynamic_block)
     
-    @with_names named = map(OrgLine, Sequence(indentation, re"#\+name:"i, indentation, map(Symbol,!inline), at_lineend, block)) do v
+    @with_names named = map(OrgLine, Sequence(indentation, re"#\+name:"i, indentation, map(Symbol,!inline), consume_lineend, block)) do v
         OrgLine(NamedString[],LineContent[TokenPair(v[4],v[6])])
     end
     pushfirst!(line_parser, named)

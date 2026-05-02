@@ -12,7 +12,6 @@ Markdown = "d6f4376e-aef5-505a-96c1-9c027394607a"
 StructTypes = "856f2bd8-1eba-4b0a-8007-ebc267875bd4"
 TextParse = "e0df1984-e451-5cb5-8b61-797a481e67e3"
 Tries = "666c268a-d78f-417b-b45a-09e10b365109"
-VectorDicts = "a01be448-a150-47eb-8a58-dea694c08700"
 
 [compat]
 Markdown = "1.11.0"

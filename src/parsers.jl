@@ -160,7 +160,7 @@ function line_parsers(content)
         OrgLine(NamedString[NamedString(:fixed_width, v[2])], v[3], v[4])
     end
     @with_names horizontal_rule = Sequence(OrgLine, not_at_end, !Sequence(indentation, re"-----+", whitespace_maybe), consume_lineend) do v
-        OrgLine(NamedString[NamedString(:hr, v[2])], LineContent[], v[4])
+        OrgLine(NamedString[NamedString(:hr, v[2])], LineContent[], v[3])
     end
     list_item = map(!!Sequence(indentation, Either("-","+",enum_label), re"[ \t]+")) do v; NamedString(:list, v); end
     @with_names list_line = Sequence(OrgLine, not_at_end, list_item, Repeat(content), !consume_lineend) do v

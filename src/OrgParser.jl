@@ -72,10 +72,14 @@ OrgEntry(;level=0, prio="", todo=missing, title=[], tags=Symbol[], planning=[], 
                       vcat(properties, Pair{Symbol,String}[filter(k->!ismissing(k.second),kw)...]), copy(logbook),
                       (body isa AbstractVector) ? copy(body) : body)
 
+
 struct OrgNode
     entry::OrgEntry
     children::Vector{OrgNode}
 end
+OrgNode(e::OrgEntry) = OrgNode(e, OrgNode[])
+OrgNode(children::Vector{OrgNode}) = OrgNode(OrgEntry(), children)
+
 Base.getindex(node::OrgNode, i::Int) = node.children[i]
 Base.lastindex(node::OrgNode) = lastindex(node.children)
 Base.length(node::OrgNode) = length(node.children)
@@ -200,6 +204,10 @@ function write_properties(io::IO, properties)
     end
     for k in sort(collect(keys(props_dict))); println(io, ":$(uppercase(string(k))): $(props_dict[k])"); end
     println(io, ":END:")
+end
+
+function Base.show(io::IO, node::OrgNode)
+    Base.show(io, MIME"text/org"(), node)
 end
 
 function Base.show(io::IO, ::MIME"text/org", node::OrgNode)

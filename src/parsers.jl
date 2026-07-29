@@ -129,7 +129,6 @@ function orgtoken()
         org_link, org_radio_target, org_target, org_macro, org_fn_ref
     )
     
-    # ∇ FIX: Map instantly to strongly typed Julian domain representations!
     push!(orgt, map(x -> OrgBold(x.value), open_close(:bold, orgt, "*", "*")))
     push!(orgt, map(x -> OrgItalic(x.value), open_close(:italics, orgt, "/", "/")))
     push!(orgt, map(x -> OrgCode(x.value), open_close(:code, orgt, "=", "=")))
@@ -137,7 +136,16 @@ function orgtoken()
     push!(orgt, map(x -> OrgStrike(x.value), open_close(:strike, orgt, "+", "+")))
     push!(orgt, map(x -> OrgUnderline(x.value), open_close(:underline, orgt, "_", "_")))
     
-    push!(orgt, default_tokens())
+    # ∇ ELEGANT FIX: Re-define default fallbacks to exclude `_` from `:literal`.
+    # This prevents the inner parser from greedily swallowing the closing underline.
+    push!(orgt, @annotate [
+        :number     => !!Repeat1(re"[0-9]"), 
+        :literal    => !!Repeat1(re"[a-zA-Z0-9]"), # Removed `_` from word_char
+        :delimiter  => !!re"[-, _/\.;:*\|!?&]",
+        :footnote   => !!Repeat1(re"[¹²³⁴⁵⁶⁷⁸⁹⁰⁰¹²³⁴⁵⁶⁷⁸⁹]"), 
+        :quote      => !!re"[\"'`]"
+    ])
+    
     push!(orgt, instance(Token, !CharNotIn("\n"), :unknown))
     return orgt
 end
@@ -185,13 +193,14 @@ function line_parsers(content)
         OrgLine(NamedString[], v[2], v[3])
     end
 
-    # ∇ FIX: Consume the newline directly in the prefix to prevent empty first lines!
     @with_names block = after(Sequence(indentation, re"#\+begin_"i, block_name, Optional(Sequence(2, whitespace_horizontal, !re"[^\n\r]*")), consume_lineend), OrgLine) do prefix
         nam = prefix[3]
         attr_val = prefix[4]
         attr = (isnothing(attr_val) || ismissing(attr_val)) ? "" : strip(string(attr_val))
         inner_parser = lowercase(nam) in ("src", "example", "export") ? raw_line : line_parser
-        map(Repeat_until(inner_parser, Either(Sequence(indentation, re"#\+end_"i, nam, indentation, consume_lineend), AtEnd()))) do v
+        
+        # ∇ FIX: Dynamically construct a `caseless` matcher for the end tag to prevent SRC / src mismatches!
+        map(Repeat_until(inner_parser, Either(Sequence(indentation, re"#\+end_"i, caseless(string(nam)), indentation, consume_lineend), AtEnd()))) do v
             as_line(OrgBlock(nam, attr, v))
         end
     end;

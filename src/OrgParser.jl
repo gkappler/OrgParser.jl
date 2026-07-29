@@ -1,6 +1,6 @@
 # file: ~/dev/julia/OrgParser/src/OrgParser.jl
 module OrgParser
-
+   
 using Markdown
 using CombinedParsers
 using CombinedParsers.Regexp
@@ -100,6 +100,11 @@ import CombinedParserTools: Node
 extract_token(t::AbstractString) = string(t)
 extract_token(t::Token) = string(t.value)
 extract_token(t::NamedString) = string(t.value)
+function extract_token(t::Link)
+    desc = t.description
+    desc_str = (desc === missing || isempty(desc)) ? "" : extract_text(desc)
+    return isempty(desc_str) ? "[[$(t.link)]]" : "[[$(t.link)][$desc_str]]"
+end
 function extract_text(entry::OrgEntry)::String
     buf = IOBuffer()
     show(buf, MIME("text/org"), entry)
@@ -110,9 +115,6 @@ function extract_text(node::OrgNode)::String
     buf = IOBuffer()
     show(buf, MIME("text/org"), node)
     return String(take!(buf))
-end
-function extract_token(t::Link)
-    t.description === missing || isempty(t.description) ? "[[$(t.link)]]" : "[[$(t.link)][$(t.description)]]"
 end
 
 # Strongly-typed Domain Models
@@ -362,10 +364,13 @@ org_inline_to_md_vec(args::AbstractVector) = Any[org_inline_to_md(a) for a in ar
 org_inline_to_md_vec(args) = Any[org_inline_to_md(args)]
 
 org_inline_to_md(t::AbstractString) = string(t)
-org_inline_to_md(t::Token) = string(t.value)
 org_inline_to_md(t::NamedString) = string(t.value)
 
-org_inline_to_md(t::Link) = Markdown.Link(Any[isempty(t.description) ? t.link : t.description], t.link)
+function org_inline_to_md(t::Link)
+    desc = (t.description === missing || isempty(t.description)) ? t.link : t.description
+    desc_md = desc isa AbstractVector ? org_inline_to_md_vec(desc) : Any[org_inline_to_md(desc)]
+    return Markdown.Link(desc_md, t.link === missing ? "" : string(t.link))
+end
 
 org_inline_to_md(t::OrgBold) = Markdown.Bold(org_inline_to_md_vec(t.children))
 org_inline_to_md(t::OrgItalic) = Markdown.Italic(org_inline_to_md_vec(t.children))
@@ -380,7 +385,13 @@ function org_inline_to_md(t::Node)
     t.name == :italics && return Markdown.Italic(org_inline_to_md_vec(t.children))
     t.name in (:code, :verbatim) && return Markdown.Code(extract_text(t.children))
     t.name in (:strike, :underline) && return Markdown.Bold(org_inline_to_md_vec(t.children))
-    return extract_token(t)
+    
+    # Traverse children recursively instead of early raw text stringification
+    if t.children isa AbstractVector
+        return org_inline_to_md_vec(t.children)
+    else
+        return org_inline_to_md(t.children)
+    end
 end
 
 function org_inline_to_md(t::TokenPair)
@@ -388,12 +399,26 @@ function org_inline_to_md(t::TokenPair)
     t.key == :italics && return Markdown.Italic(org_inline_to_md_vec(t.value))
     t.key in (:code, :verbatim) && return Markdown.Code(extract_text(t.value))
     t.key in (:strike, :underline) && return Markdown.Bold(org_inline_to_md_vec(t.value))
-    return extract_text(t.value)
+    
+    return org_inline_to_md(t.value)
 end
 
-org_inline_to_md(t) = hasproperty(t, :value) ? string(t.value) : (hasproperty(t, :string) ? string(t.string) : string(t))
+org_inline_to_md(t::Token) = org_inline_to_md(t.value)
+org_inline_to_md(t::LinePrefix) = extract_token(t)
 
+# Universal fallback
+org_inline_to_md(t) = hasproperty(t, :value) ? org_inline_to_md(t.value) : (hasproperty(t, :string) ? string(t.string) : extract_token(t))
 
+# Helper to unroll vectors uniformly
+function push_inline!(inline_els, el)
+    if el isa AbstractArray
+        for e in el; push_inline!(inline_els, e); end
+    elseif !isempty(inline_els) && el isa String && inline_els[end] isa String
+        inline_els[end] *= el
+    else
+        push!(inline_els, el)
+    end
+end
 
 function org_body_to_md_blocks(body)
     blocks = Any[]
@@ -408,55 +433,46 @@ function org_body_to_md_blocks(body)
             is_block = false
             if hasproperty(line, :tokens) && !isempty(line.tokens)
                 t1 = line.tokens[1]
-                if t1 isa OrgBlock
+                # ∇ FIX: Checking AbstractOrgBlock prevents OrgDynamicBlock leakage. Add :link filter to inline-node skipping
+                if t1 isa AbstractOrgBlock || (t1 isa Node && !(t1.name in (:bold, :italics, :code, :verbatim, :strike, :underline, :link, :LINK)))
                     is_block = true
                     !isempty(inline_els) && (inline_els[end] == "\n" && pop!(inline_els); push!(blocks, Markdown.Paragraph(copy(inline_els))); empty!(inline_els))
                     
-                    lang = isempty(t1.parameters) ? "text" : t1.parameters
-                    code = extract_text(t1.children)
-                    if lowercase(t1.name) == "src"
-                        push!(blocks, Markdown.Code(lang, code))
-                    elseif lowercase(t1.name) == "quote"
-                        push!(blocks, Markdown.BlockQuote(Any[Markdown.Paragraph(Any[code])]))
-                    else
-                        push!(blocks, Markdown.Code("org", extract_token(t1)))
-                    end
-                elseif t1 isa Node && !(t1.name in (:bold, :italics, :code, :verbatim, :strike, :underline))
-                    is_block = true
-                    
-                    if !isempty(inline_els)
-                        !isempty(inline_els) && inline_els[end] == "\n" && pop!(inline_els)
-                        push!(blocks, Markdown.Paragraph(copy(inline_els)))
-                        empty!(inline_els)
-                    end
-                    
-                    if t1.name == :SRC || t1.name == :src
-                        lang = isempty(t1.attributes) ? "text" : strip(string(t1.attributes[1]))
+                    if t1 isa AbstractOrgBlock
+                        lang = isempty(t1.parameters) ? "text" : strip(t1.parameters)
                         code = extract_text(t1.children)
-                        push!(blocks, Markdown.Code(lang, code))
-                    elseif t1.name == :QUOTE || t1.name == :quote
-                        push!(blocks, Markdown.BlockQuote(Any[Markdown.Paragraph(Any[extract_text(t1.children)])]))
-                    else
-                        push!(blocks, Markdown.Code("org", extract_token(t1)))
+                        if t1 isa OrgBlock && lowercase(t1.name) == "src"
+                            push!(blocks, Markdown.Code(lang, code))
+                        elseif t1 isa OrgBlock && lowercase(t1.name) == "quote"
+                            push!(blocks, Markdown.BlockQuote(Any[Markdown.Paragraph(Any[code])]))
+                        else
+                            push!(blocks, Markdown.Code("org", extract_token(t1)))
+                        end
+                    elseif t1 isa Node
+                        if t1.name == :SRC || t1.name == :src
+                            lang = isempty(t1.attributes) ? "text" : strip(string(t1.attributes[1]))
+                            code = extract_text(t1.children)
+                            push!(blocks, Markdown.Code(lang, code))
+                        elseif t1.name == :QUOTE || t1.name == :quote
+                            push!(blocks, Markdown.BlockQuote(Any[Markdown.Paragraph(Any[extract_text(t1.children)])]))
+                        else
+                            push!(blocks, Markdown.Code("org", extract_token(t1)))
+                        end
                     end
                 end
             end
             
             if !is_block
                 if hasproperty(line, :prefix) && !isempty(line.prefix) && line.prefix[1].name == :list
-                    push!(inline_els, extract_token(line.prefix[1]))
+                    push_inline!(inline_els, extract_token(line.prefix[1]))
                 end
                 if hasproperty(line, :tokens)
                     for t in line.tokens
-                        el = org_inline_to_md(t)
-                        if !isempty(inline_els) && el isa String && inline_els[end] isa String
-                            inline_els[end] *= el
-                        else
-                            push!(inline_els, el)
-                        end
+                        # ∇ FIX: Seamless recursive flat-mapping
+                        push_inline!(inline_els, org_inline_to_md(t))
                     end
                 end
-                push!(inline_els, "\n")
+                push_inline!(inline_els, "\n")
             end
         end
         
@@ -489,5 +505,42 @@ end
 
 Base.show(io::IO, ::MIME"text/markdown", node::OrgNode) = show(io, MIME("text/markdown"), to_markdown(node))
 Base.show(io::IO, ::MIME"text/plain", node::OrgNode) = show(io, MIME("text/plain"), to_markdown(node))
+
+
+export save
+
+"""
+    save(filepath::AbstractString, ast::OrgNode)
+
+Mathematically serializes an OrgNode AST back to disk in O(N) time.
+Preserves file-level #+KEYWORDS, body text, and structural hierarchy.
+"""
+function save(filepath::AbstractString, ast::OrgNode)
+    open(filepath, "w") do io
+        # 1. File-level Extensional Keywords (Properties of the root level=0 node)
+        if !isempty(ast.entry.properties)
+            for (k, v) in ast.entry.properties
+                println(io, "#+$(uppercase(string(k))): $(v)")
+            end
+            println(io, "") # Spacer
+        end
+        
+        # 2. Root body (Text before any explicit headings)
+        root_body = extract_text(ast.entry.body)
+        if !isempty(root_body)
+            println(io, root_body)
+            println(io, "")
+        end
+        
+        # 3. Recursive topological rendering
+        for (i, child) in enumerate(ast.children)
+            show(io, MIME("text/org"), child)
+            # Enforce aesthetic spacing between top-level nodes
+            if child.entry.level == 1 && i < length(ast.children)
+                println(io, "")
+            end
+        end
+    end
+end
 
 end # module

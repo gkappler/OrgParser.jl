@@ -543,4 +543,42 @@ function save(filepath::AbstractString, ast::OrgNode)
     end
 end
 
+
+using PrecompileTools
+
+@setup_workload begin
+    # Define a document that touches every edge of your parser:
+    # headings, properties, tags, all inline markup, blocks, and lists.
+    precompile_doc = """
+    #+TITLE: Precompile Doc
+    #+KEYWORD: TODO
+
+    * TODO Setup :tag:
+    :PROPERTIES:
+    :CUSTOM_ID: val
+    :END:
+    
+    Here is *bold*, /italic/, =code=, ~verbatim~, +strike+, _underline_.
+    And a [[https://julialang.org][link]].
+    
+    #+BEGIN_SRC julia
+    x = 1
+    #+END_SRC
+    
+    #+BEGIN: dynamic
+    test
+    #+END:
+    """
+    
+    @compile_workload begin
+        # Run both the fast and deep parsers
+        ast_fast = parse_str(precompile_doc; fast=true)
+        ast_deep = parse_str(precompile_doc; fast=false)
+        
+        # Trigger the Markdown and Org serialization pipelines
+        sprint(show, MIME("text/markdown"), ast_deep)
+        sprint(show, MIME("text/org"), ast_fast)
+    end
+end
+
 end # module

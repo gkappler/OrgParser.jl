@@ -21,12 +21,12 @@ end
 
 
 function Base.show(io::IO, m::MIME"text/org", x::AbstractToken)
-    if variable(x) in [:literal, :delimiter, :whitespace, :quote, :number, :unknown,:list]
+    if annotation(x) in [:literal, :delimiter, :whitespace, :quote, :number, :unknown,:list]
         print(io, value(x))
     elseif value(x) == ""
-        print(io, "[[",variable(x),"]]")
+        print(io, "[[",annotation(x),"]]")
     else
-        print(io, "[[",variable(x),"][",value(x),"]]")
+        print(io, "[[",annotation(x),"][",value(x),"]]")
     end
 end
 
@@ -48,7 +48,7 @@ function Base.show(io::IO, m::MIME"text/org", x::CombinedParserTools.Node)
         print(io, "#+begin_", x.name)
         isempty(x.attributes) || print(io, " ")
         for a in x.attributes
-            print(io, variable(a),"=",value(a)," ")
+            print(io, annotation(a),"=",value(a)," ")
         end
         println(io)
         for c in x.children

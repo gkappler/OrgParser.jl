@@ -99,8 +99,8 @@ properties_parser = begin
     )
 end
 
-import CombinedParserTools: variable, value
-variable(x::Link) = x.link
+import CombinedParserTools: annotation, value
+annotation(x::Link) = x.link
 value(x::Link) = x.description
 
 orglink = begin

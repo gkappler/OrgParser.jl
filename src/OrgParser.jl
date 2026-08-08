@@ -6,14 +6,14 @@ using CombinedParsers
 using CombinedParsers.Regexp
 using CombinedParserTools
 
-import CombinedParserTools: AbstractToken, Node, TokenPair, variable, value
+import CombinedParserTools: AbstractToken, Node, TokenPair, annotation, value
 
 export AbstractOrgNode, AbstractOrgInline, AbstractOrgBlock
 abstract type AbstractOrgNode <: AbstractToken end
 abstract type AbstractOrgInline <: AbstractOrgNode end
 abstract type AbstractOrgBlock <: AbstractOrgNode end
 
-CombinedParserTools.variable(::AbstractOrgNode) = nothing
+CombinedParserTools.annotation(::AbstractOrgNode) = nothing
 CombinedParserTools.value(x::AbstractOrgNode) = extract_text(x)
 
 export OrgBold, OrgItalic, OrgCode, OrgVerbatim, OrgStrike, OrgUnderline
@@ -336,9 +336,9 @@ end
 function substitute(::Missing, a...); missing; end
 function substitute(x::Symbol, kw); haskey(kw,x) ? Symbol(kw[x]) : x; end
 function substitute(x::Vector, kw); eltype(x)[ substitute(e, kw) for e in x ]; end
-function substitute(x::Link{String,String}, kw); k = Symbol(variable(x)); haskey(kw,k) ? Link(variable(x), kw[k]) : x; end
+function substitute(x::Link{String,String}, kw); k = Symbol(annotation(x)); haskey(kw,k) ? Link(annotation(x), kw[k]) : x; end
 function substitute(x::TokenPair, kw::Dict); haskey(kw,x.key) ? TokenPair(x.key, substitute(x.value, kw[x.key])) : x; end
-function substitute(x::Token, kw); haskey(kw,variable(x)) ? Token(variable(x), kw[variable(x)]) : x; end
+function substitute(x::Token, kw); haskey(kw,annotation(x)) ? Token(annotation(x), kw[annotation(x)]) : x; end
 substitute(x::NamedString, kw) = x
 substitute(x::LinePrefix, kw) = LinePrefix(substitute(x.prefix,kw))
 

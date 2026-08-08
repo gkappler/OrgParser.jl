@@ -16,7 +16,7 @@ function _haskey(k::K, x::Vector{<:Pair{K}}) where K
 end
 
 function _getindex(x::Vector{<:AbstractToken},k::Symbol,default=nothing) 
-    i=findfirst(x->variable(x)==k,x)
+    i=findfirst(x->annotation(x)==k,x)
     i === nothing ? default : value(x[i])
 end
 

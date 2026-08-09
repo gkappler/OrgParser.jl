@@ -162,4 +162,108 @@ end
         @test t_fast < 1.0  # Should be extremely quick
         @test t_deep < 5.0  # Allow some overhead, but ensure it scales linearly, not exponentially
     end
+
+    @testset "7. Root Properties & Fallback Lines" begin
+        content = """
+        #+TITLE: Giant Logbook
+        #+STATUS: active
+        :PROPERTIES:
+        :TASK_ID: 20240101--test
+        :END:
+        
+        Some text.
+        :STRAY_PROPERTY: stray value
+        """
+        doc = parse_str(content)
+        @test doc.entry.level == 0
+        
+        # Test Root Properties
+        props = Dict(doc.entry.properties)
+        @test get(props, :TASK_ID, "") == "20240101--test"
+        @test get(props, :STATUS, "") == "active"
+        
+        # Test Fallback Line Parsing
+        body_text = extract_text(doc.entry.body)
+        @test occursin(":STRAY_PROPERTY: stray value", body_text)
+    end
+
+
+    @testset "8. Topology Document Syntax (Real-World Resilience)" begin
+        topology_doc = """
+        #+TITLE: Global Macro Expansions
+        #+AUTHOR: MGT Daemon
+
+        * Axioms
+        ** biology
+        *** organism
+        [THE METABOLIC ORGANISM AXIOM]
+        You evaluate stimuli (prompts), trigger reflexes (tools), and excrete waste.
+        
+        ** routing
+        *** cross_repository_access
+        [THE CROSS-REPOSITORY AXIOM]
+        You MUST set =repo_alias= to traverse.
+        
+        * Global Blocks
+        ** SILENT_YIELD_PENALTY                                :TONE:EXPERT:
+        [SYSTEM PENALTY: SILENT YIELD]
+        Phase ={{target}}= does not exist. 
+
+        ** Mechanic: project_doctor
+        *** Node: DiagnoseAndHypothesize
+        :PROPERTIES:
+        :INHERITS: coder/BaseDiagnose
+        :NULL_HYPOTHESIS_PROMPT: [NULL HYPOTHESIS] If searches yield nothing, state dead-end inside =<scratchpad>=.
+        :END:
+        #+end_src
+        **** SYSTEM
+        Formulate 1-3 causal hypotheses.
+
+        * Topology Bindings
+        ** Manifold: MagitVibesMCPTools
+        :PROPERTIES:
+        :W_H: /home/gregor/dev/julia/MagitVibesMCPTools.jl
+        :END:
+        *** Dependencies
+        - emacs-dev.d :: admin
+        - default_chat :: gemini-flash-latest
+        
+        # System 1: Fast, reactive, cheap (Triage, MapReduce)
+        - default_chat :: gemini-flash-latest
+        """
+
+        # 1. Parsing should not hang (catastrophic backtracking prevented)
+        local doc
+        t_top = @elapsed begin
+            doc = parse_str(topology_doc; fast=true)
+        end
+        @test t_top < 1.0 # Guarantee O(N) PCRE execution speed
+        
+        # 2. Global Keywords
+        props = Dict(doc.entry.properties)
+        @test extract_text(doc.entry.title) == "Global Macro Expansions"
+        @test get(props, :AUTHOR, "") == "MGT Daemon"
+        
+        # 3. Trailing Tags on Headings
+        penalty_node = doc.children[2].children[1] # Global Blocks -> SILENT_YIELD
+        @test "TONE" in string.(penalty_node.entry.tags) || "EXPERT" in string.(penalty_node.entry.tags)
+        
+        # 4. Long Properties & HTML-like symbols
+        diag_node = doc.children[2].children[2].children[1] # Mechanic -> Node: DiagnoseAndHypothesize
+        diag_props = Dict(diag_node.entry.properties)
+        @test haskey(diag_props, :NULL_HYPOTHESIS_PROMPT)
+        @test occursin("<scratchpad>", diag_props[:NULL_HYPOTHESIS_PROMPT])
+
+        # 5. Stray Closure Resilience
+        # The =#+end_src= line is untethered. It should be parsed gracefully as standard text.
+        sys_node = diag_node.children[1] # **** SYSTEM
+        @test sys_node.entry.level == 4
+        
+        # 6. Description Lists & Comments
+        mcp_node = doc.children[3].children[1] # Manifold
+        mcp_body = extract_text(mcp_node.children[1].entry.body)
+        @test occursin("- emacs-dev.d :: admin", mcp_body)
+        @test occursin("# System 1: Fast, reactive, cheap", mcp_body)
+    end
+    
 end

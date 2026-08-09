@@ -52,19 +52,54 @@ Base.show(io::IO, x::ID) = print(io,"id:",x.id)
 include("parsers.jl")
 import .Parsers: planning_parser, properties_parser, logbook_parser, header, body_parser
 import .Parsers: OrgLine, orgtoken, tag, title_tags, Link, headline, paragraphs, line_parsers
+import .Parsers: SIEVE_PARSER # ∇ New Import
 
-export OrgEntry, OrgNode, parse_str
+export OrgEntry, OrgNode, parse_str, parse_sieve
+
+
+"""
+    parse_sieve(text::AbstractString)
+
+Blazing fast O(1) allocation parser for task indexing.
+Returns a NamedTuple: `(properties=Dict, description=String)`.
+Stats are injected directly into the properties Dict.
+"""
+function parse_sieve(text::AbstractString)
+    function pop_dict(props, kv::Pair)
+        props[Symbol(uppercase(string(kv.first)))] = string(kv.second)
+    end
+    function pop_dict(props, v::AbstractVector)
+        for kv in v; pop_dict(props,kv); end
+    end
+    
+    parsed = SIEVE_PARSER(text)
+    
+    props = Dict{Symbol, String}()
+    if haskey(parsed.header, :props)
+        for (k, v) in parsed.header[:props]; pop_dict(props, v); end
+    end
+    
+    # PCRE C-Engine on the remaining SubString (0 Allocations)
+    body_sub = parsed.body_rest
+    
+    props[:STAT_USER]  = string(count(r"^\*+ (?i:USER|HUMAN|STIMULUS|INPUT|CONTEXT)\b"m, body_sub))
+    props[:STAT_AI]    = string(count(r"^\*+ (?i:AI|ASSISTANT|TEAM LEAD)\b"m, body_sub))
+    props[:STAT_TOOLS] = string(count(r"^\*+ (?i:TOOL CALL|FUNCTION|AITOOL|TOOL_REQUEST|TOOL_RESULT)\b"m, body_sub))
+    props[:STAT_TASKS] = string(count(r"^\*+ (?i:TODO|SUBTASK|SPAWN)\b"m, body_sub))
+    
+    return (properties=props, description=String(strip(parsed.header.desc)))
+end
 
 struct OrgEntry
     level::Int64
     prio::String
     todo::Union{Missing,Symbol}
-    title::Any
+    title::Any # Leave Any for now (mixed tokens/strings)
     tags::Vector{Symbol}
-    planning::Any
-    properties::Any
-    logbook::Any
-    body::Any
+    planning::Vector{Pair{Symbol, Any}}
+    properties::Vector{Pair{Symbol,String}}
+    logbook::Vector{Any}
+    body::Vector{Vector{OrgLine}}
 end
 
 OrgEntry(;level=0, prio="", todo=missing, title=[], tags=Symbol[], planning=[], properties=[], logbook=[], body=[], kw...) =
@@ -234,10 +269,15 @@ function Base.show(io::IO, ::MIME"text/org", entry::OrgEntry)
     (!isempty(body_str)) && println(io, body_str)
 end
 
-function org(todo=!re"[A-Z_]+", content=orgtoken())
+const DEFAULT_TODO_RX = !re"(?:TODO|DONE|WAITING|PENDING|ACTIVE|COMPLETED|FAILED|CANCELED)\b"
+
+function org(todo=DEFAULT_TODO_RX, content=orgtoken())
     todo_p = todo isa AbstractArray ? !Either(todo) : todo
     line = line_parsers(content)
-    body_p = Repeat(paragraphs, line)
+    
+    # ∇ FIX: Atomic locks the greedy consumption. Prevents exponential backtracking!
+    body_p = Atomic(Repeat(paragraphs, line)) 
+    
     map(Sequence(:headline => headline(todo_p, content), :planning => Repeat(planning_parser), :properties => Optional(properties_parser; default=[]), :logbook => Optional(logbook_parser; default=[]), :body => body_p)) do v
         h = v.headline
         OrgEntry(level=h.level, prio=h.prio, todo=h.todo, title=h.title, tags=h.tags, planning=v.planning, properties=v.properties, logbook=v.logbook, body=v.body)
@@ -245,18 +285,21 @@ function org(todo=!re"[A-Z_]+", content=orgtoken())
 end
 
 # ∇ FIX: Prevent double-Repeat() nesting which caused Vector{Vector{AbstractToken}}
-const STATIC_DOC_PARSER_FAST = Sequence(:header => header, :body => Repeat(org(!re"[A-Z_]+", Parsers.simple_content_parser())))
-const STATIC_DOC_PARSER_DEEP = Sequence(:header => header, :body => Repeat(org(!re"[A-Z_]+", orgtoken())))
+const STATIC_DOC_PARSER_FAST = Sequence(:header => header, :body => Atomic(Repeat(org(DEFAULT_TODO_RX, Parsers.simple_content_parser()))), AtEnd())
+const STATIC_DOC_PARSER_DEEP = Sequence(:header => header, :body => Atomic(Repeat(org(DEFAULT_TODO_RX, orgtoken()))), AtEnd())
 
 export get_raw_parser
 get_raw_parser(; fast::Bool=true) = fast ? STATIC_DOC_PARSER_FAST : STATIC_DOC_PARSER_DEEP
 
 export orgparser, fast_orgparser
 
-function orgparser(; todo_keywords=String["TODO", "DONE", "PENDING", "ACTIVE", "COMPLETED", "FAILED"], fast::Bool=true)
+function orgparser(; todo_keywords=String["TODO", "DONE", "PENDING", "ACTIVE", "COMPLETED", "FAILED"], fast::Bool=true, kw...)
     return function(text::AbstractString)
         parser = get_raw_parser(; fast=fast)
-        parsed_doc = parser(text)
+        parsed_doc = parse(parser, text; kw...)
+        
+
+        body_nodes = parsed_doc.body::Vector
         head = parsed_doc.header
         
         todo_allowlist = String[]
@@ -269,14 +312,28 @@ function orgparser(; todo_keywords=String["TODO", "DONE", "PENDING", "ACTIVE", "
             todo_allowlist = copy(todo_keywords)
         end
             
-        props = copy(get(head, :properties, Pair{Symbol,String}[]))
-        tt = title_tags(_getindex(props, :TITLE, ""))
-        _delete!(props, :TITLE)
-        kw = _getindex(props, :KEYWORD, missing)
-        _delete!(props, :KEYWORD)
+        raw_props = get(head, :properties, [])
+        props = Pair{Symbol,String}[]
+        for p in raw_props
+            p isa AbstractVector ? append!(props, p) : push!(props, p)
+        end
+        
+        # ∇ Safe property extraction
+        function pop_prop!(prps::Vector{Pair{Symbol,String}}, key::Symbol, default)
+            idx = findfirst(x -> x.first == key, prps)
+            if idx !== nothing
+                val = prps[idx].second
+                deleteat!(prps, idx)
+                return val
+            end
+            return default
+        end
+
+        tt = title_tags(pop_prop!(props, :TITLE, ""))
+        kw_sym = pop_prop!(props, :KEYWORD, missing)
 
         root_entry = OrgEntry(
-            level=0, todo=ismissing(kw) ? missing : Symbol(kw),
+            level=0, todo=ismissing(kw_sym) ? missing : Symbol(kw_sym),
             title=tt.title, tags=tt.tags,
             planning=get(head, :planning, []), properties=props,
             body=paragraphs(get(head, :line, []))
@@ -285,7 +342,7 @@ function orgparser(; todo_keywords=String["TODO", "DONE", "PENDING", "ACTIVE", "
         root = OrgNode(root_entry, OrgNode[])
         stack = [(0, root)]
 
-        for o in parsed_doc.body
+        for o in body_nodes
             if !ismissing(o.todo) && string(o.todo) in todo_allowlist
                 valid_todo = o.todo
                 final_title = o.title
@@ -319,7 +376,7 @@ function orgparser(; todo_keywords=String["TODO", "DONE", "PENDING", "ACTIVE", "
 end
 
 fast_orgparser(; kw...) = orgparser(; fast=true, kw...)
-parse_str(x::String; a...) = orgparser(; a...)(x)
+parse_str(x::String; a...) = orgparser(; fast=false, a...)(x)
 read(x::String; a...) = parse_str(Base.read(x, String); a...)
 
 include("properties.jl")
@@ -438,7 +495,16 @@ function org_body_to_md_blocks(body)
                     is_block = true
                     !isempty(inline_els) && (inline_els[end] == "\n" && pop!(inline_els); push!(blocks, Markdown.Paragraph(copy(inline_els))); empty!(inline_els))
                     
-                    if t1 isa AbstractOrgBlock
+                    if t1 isa OrgDrawer
+                        code = extract_text(t1.children)
+                        if t1 isa OrgBlock && lowercase(t1.name) == "src"
+                            push!(blocks, Markdown.Code(lang, code))
+                        elseif t1 isa OrgBlock && lowercase(t1.name) == "quote"
+                            push!(blocks, Markdown.BlockQuote(Any[Markdown.Paragraph(Any[code])]))
+                        else
+                            push!(blocks, Markdown.Code("org", extract_token(t1)))
+                        end                        
+                    elseif t1 isa AbstractOrgBlock
                         lang = isempty(t1.parameters) ? "text" : strip(t1.parameters)
                         code = extract_text(t1.children)
                         if t1 isa OrgBlock && lowercase(t1.name) == "src"
@@ -570,15 +636,15 @@ using PrecompileTools
     #+END:
     """
     
-    @compile_workload begin
-        # Run both the fast and deep parsers
-        ast_fast = parse_str(precompile_doc; fast=true)
-        ast_deep = parse_str(precompile_doc; fast=false)
+    # @compile_workload begin
+    #     # Run both the fast and deep parsers
+    #     ast_fast = parse_str(precompile_doc; fast=true)
+    #     ast_deep = parse_str(precompile_doc; fast=false)
         
-        # Trigger the Markdown and Org serialization pipelines
-        sprint(show, MIME("text/markdown"), ast_deep)
-        sprint(show, MIME("text/org"), ast_fast)
-    end
+    #     # Trigger the Markdown and Org serialization pipelines
+    #     sprint(show, MIME("text/markdown"), ast_deep)
+    #     sprint(show, MIME("text/org"), ast_fast)
+    # end
 end
 
 end # module

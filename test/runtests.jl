@@ -265,5 +265,75 @@ end
         @test occursin("- emacs-dev.d :: admin", mcp_body)
         @test occursin("# System 1: Fast, reactive, cheap", mcp_body)
     end
-    
+
+
+    @testset "9. Line Number Tracking (Topological Bounds)" begin
+        doc_str = """#+TITLE: Line Tracking
+        Root text.
+        
+        * H1 First
+        Body of H1
+        ** H2 Child
+        Body of H2
+        *** H3 Grandchild
+        Body of H3
+        * H1 Second
+        ** H2 Second
+        End of doc"""
+        
+        # Line Map:
+        # 1: #+TITLE: Line Tracking
+        # 2: Root text.
+        # 3: <empty line>
+        # 4: * H1 First
+        # 5: Body of H1
+        # 6: ** H2 Child
+        # 7: Body of H2
+        # 8: *** H3 Grandchild
+        # 9: Body of H3
+        # 10: * H1 Second
+        # 11: ** H2 Second
+        # 12: End of doc
+        
+        doc = parse_str(doc_str)
+        
+        @testset "Root Boundaries" begin
+            @test doc.entry.line_start == 1
+            @test doc.entry.line_end == 12
+        end
+        
+        @testset "Top-Level Heading Bounds" begin
+            h1_first = doc.children[1]
+            h1_second = doc.children[2]
+            
+            # H1 First should stop right before H1 Second
+            @test h1_first.entry.line_start == 4
+            @test h1_first.entry.line_end == 9
+            
+            # H1 Second spans the rest of the document
+            @test h1_second.entry.line_start == 10
+            @test h1_second.entry.line_end == 12
+        end
+        
+        @testset "Nested Subheading Bounds" begin
+            h1_first = doc.children[1]
+            h2_child = h1_first.children[1]
+            h3_grandchild = h2_child.children[1]
+            
+            # H2 stops right before H1 Second (Level 1 <= Level 2)
+            @test h2_child.entry.line_start == 6
+            @test h2_child.entry.line_end == 9
+            
+            # H3 stops right before H1 Second (Level 1 <= Level 3)
+            @test h3_grandchild.entry.line_start == 8
+            @test h3_grandchild.entry.line_end == 9
+            
+            h1_second = doc.children[2]
+            h2_second = h1_second.children[1]
+            
+            # H2 Second has trailing text, spans to EOF
+            @test h2_second.entry.line_start == 11
+            @test h2_second.entry.line_end == 12
+        end
+    end    
 end

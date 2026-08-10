@@ -94,18 +94,30 @@ struct OrgEntry
     level::Int64
     prio::String
     todo::Union{Missing,Symbol}
-    title::Any # Leave Any for now (mixed tokens/strings)
+    title::Any
     tags::Vector{Symbol}
     planning::Vector{Pair{Symbol, Any}}
     properties::Vector{Pair{Symbol,String}}
     logbook::Vector{Any}
-    body::Vector{Vector{OrgLine}}
+    body::Any
+    line_start::Int # ∇ NEW
+    line_end::Int   # ∇ NEW
 end
 
-OrgEntry(;level=0, prio="", todo=missing, title=[], tags=Symbol[], planning=[], properties=[], logbook=[], body=[], kw...) =
-             OrgEntry(level, prio, todo, (title isa AbstractVector) ? copy(title) : title, copy(tags), copy(planning),
-                      vcat(properties, Pair{Symbol,String}[filter(k->!ismissing(k.second),kw)...]), copy(logbook),
-                      (body isa AbstractVector) ? copy(body) : body)
+function OrgEntry(; level=0, prio="", todo=missing, title=[], tags=Symbol[], planning=[], properties=[], logbook=[], body=[], line_start=0, line_end=0, kw...)
+    clean_props = Pair{Symbol, String}[Symbol(k) => string(v) for (k, v) in properties]
+    for (k, v) in kw
+        !ismissing(v) && push!(clean_props, Symbol(k) => string(v))
+    end
+    
+    OrgEntry(
+        level, string(prio), todo, 
+        title isa AbstractVector ? copy(title) : title, 
+        copy(tags), copy(planning), clean_props, copy(logbook), 
+        body isa AbstractVector ? copy(body) : body,
+        line_start, line_end # ∇ NEW
+    )
+end
 
 
 struct OrgNode
@@ -298,9 +310,44 @@ function orgparser(; todo_keywords=String["TODO", "DONE", "PENDING", "ACTIVE", "
         parser = get_raw_parser(; fast=fast)
         parsed_doc = parse(parser, text; kw...)
         
-
         body_nodes = parsed_doc.body::Vector
         head = parsed_doc.header
+
+        # ∇ Precompute line mapping for O(log N) line lookups
+        newline_indices = findall(==('\n'), text)
+        byte_to_line(pos::Int) = searchsortedlast(newline_indices, pos) + 1
+        total_lines = byte_to_line(lastindex(text))
+        
+        # ∇ Safely extract byte offset from the title token
+        function get_offset(title)
+            if title isa SubString; return title.offset;
+            elseif title isa AbstractVector && !isempty(title); return get_offset(title[1]);
+            elseif hasproperty(title, :value); return get_offset(title.value); end
+            return 0
+        end
+
+        # 1. Map all start lines
+        starts = Int[]
+        for o in body_nodes
+            offset = get_offset(o.title)
+            push!(starts, offset > 0 ? byte_to_line(offset) : 0)
+        end
+        for i in 1:length(starts)
+            (starts[i] == 0) && (starts[i] = i == 1 ? 1 : starts[i-1])
+        end
+
+        # 2. Topologically map all end lines (Node ends when next sibling/parent begins)
+        ends = Int[]
+        for i in 1:length(body_nodes)
+            end_line = total_lines
+            for j in (i+1):length(body_nodes)
+                if body_nodes[j].level <= body_nodes[i].level
+                    end_line = starts[j] - 1
+                    break
+                end
+            end
+            push!(ends, end_line)
+        end
         
         todo_allowlist = String[]
         if haskey(head, :todo_keywords)
@@ -318,7 +365,6 @@ function orgparser(; todo_keywords=String["TODO", "DONE", "PENDING", "ACTIVE", "
             p isa AbstractVector ? append!(props, p) : push!(props, p)
         end
         
-        # ∇ Safe property extraction
         function pop_prop!(prps::Vector{Pair{Symbol,String}}, key::Symbol, default)
             idx = findfirst(x -> x.first == key, prps)
             if idx !== nothing
@@ -336,13 +382,14 @@ function orgparser(; todo_keywords=String["TODO", "DONE", "PENDING", "ACTIVE", "
             level=0, todo=ismissing(kw_sym) ? missing : Symbol(kw_sym),
             title=tt.title, tags=tt.tags,
             planning=get(head, :planning, []), properties=props,
-            body=paragraphs(get(head, :line, []))
+            body=paragraphs(get(head, :line, [])),
+            line_start=1, line_end=total_lines # ∇ Root spans whole document
         )
         
         root = OrgNode(root_entry, OrgNode[])
         stack = [(0, root)]
 
-        for o in body_nodes
+        for (i, o) in enumerate(body_nodes)
             if !ismissing(o.todo) && string(o.todo) in todo_allowlist
                 valid_todo = o.todo
                 final_title = o.title
@@ -359,7 +406,8 @@ function orgparser(; todo_keywords=String["TODO", "DONE", "PENDING", "ACTIVE", "
             
             clean_entry = OrgEntry(
                 level=o.level, prio=o.prio, todo=valid_todo, title=final_title, tags=o.tags, 
-                planning=o.planning, properties=o.properties, logbook=o.logbook, body=o.body
+                planning=o.planning, properties=o.properties, logbook=o.logbook, body=o.body,
+                line_start=starts[i], line_end=ends[i] # ∇ Injected Line numbers
             )
             
             lvl = clean_entry.level
@@ -636,15 +684,15 @@ using PrecompileTools
     #+END:
     """
     
-    # @compile_workload begin
-    #     # Run both the fast and deep parsers
-    #     ast_fast = parse_str(precompile_doc; fast=true)
-    #     ast_deep = parse_str(precompile_doc; fast=false)
+    @compile_workload begin
+        # Run both the fast and deep parsers
+        ast_fast = parse_str(precompile_doc; fast=true)
+        ast_deep = parse_str(precompile_doc; fast=false)
         
-    #     # Trigger the Markdown and Org serialization pipelines
-    #     sprint(show, MIME("text/markdown"), ast_deep)
-    #     sprint(show, MIME("text/org"), ast_fast)
-    # end
+        # Trigger the Markdown and Org serialization pipelines
+        sprint(show, MIME("text/markdown"), ast_deep)
+        sprint(show, MIME("text/org"), ast_fast)
+    end
 end
 
 end # module

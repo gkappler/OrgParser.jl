@@ -206,7 +206,7 @@ function line_parsers(content)
     line_parser = Either{OrgLine}([])
 
     # ∇ FIXED: PCRE replaces `caseless`
-    drawer_name = Sequence(NegativeLookahead(re"(?i)END:"), !!Repeat1(CharIn('-','a':'z','A':'Z','0':'9','_'))) 
+    drawer_name = Sequence(2, NegativeLookahead(re"(?i)END:"), !!Repeat1(CharIn('-','a':'z','A':'Z','0':'9','_'))) 
     block_name  = !!Repeat1(CharNotIn(" \t\n"))
 
     # ∇ FIX: Repeat_until guarantees the fallback_parser cannot aggressively swallow the :END: tag

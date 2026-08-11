@@ -9,14 +9,33 @@ using CombinedParserTools
 import CombinedParserTools: AbstractToken, Node, TokenPair, annotation, value
 
 export AbstractOrgNode, AbstractOrgInline, AbstractOrgBlock
+export OrgDrawer, OrgBlock, OrgDynamicBlock
+
+export OrgToolCall, OrgDefinition
+export OrgBold, OrgItalic, OrgCode, OrgVerbatim, OrgStrike, OrgUnderline
+
+########################################
 abstract type AbstractOrgNode <: AbstractToken end
-abstract type AbstractOrgInline <: AbstractOrgNode end
-abstract type AbstractOrgBlock <: AbstractOrgNode end
 
 CombinedParserTools.annotation(::AbstractOrgNode) = nothing
 CombinedParserTools.value(x::AbstractOrgNode) = extract_text(x)
 
-export OrgBold, OrgItalic, OrgCode, OrgVerbatim, OrgStrike, OrgUnderline
+
+struct OrgToolCall <: AbstractOrgNode
+    name::String
+    id::String
+end
+struct OrgDefinition <: AbstractOrgNode
+    key::String
+    value::String
+end
+
+# And add their extractors below `extract_token(t::OrgUnderline)` (around line 125):
+extract_token(t::OrgToolCall) = "- $(t.name) [$(t.id)]"
+extract_token(t::OrgDefinition) = "- $(t.key) :: $(t.value)"
+
+########################################
+abstract type AbstractOrgInline <: AbstractOrgNode end
 struct OrgBold <: AbstractOrgInline; children::Any; end
 struct OrgItalic <: AbstractOrgInline; children::Any; end
 struct OrgCode <: AbstractOrgInline; children::Any; end
@@ -25,7 +44,10 @@ struct OrgStrike <: AbstractOrgInline; children::Any; end
 struct OrgUnderline <: AbstractOrgInline; children::Any; end
 
 
-export OrgDrawer, OrgBlock, OrgDynamicBlock
+
+########################################
+abstract type AbstractOrgBlock <: AbstractOrgNode end
+
 struct OrgDrawer <: AbstractOrgBlock
     name::String
     children::Any

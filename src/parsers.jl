@@ -8,6 +8,10 @@ import CombinedParsers: whitespace_maybe, whitespace_horizontal, word, inline, a
 using CombinedParserTools
 import CombinedParserTools: Line
 
+import CombinedParserTools: annotation, value
+import ..OrgParser: OrgBold, OrgItalic, OrgCode, OrgVerbatim, OrgStrike, OrgUnderline, OrgToolCall, OrgDefinition
+import ..OrgParser: OrgDrawer, OrgBlock, OrgDynamicBlock
+
 OrgLine = Line{NamedString, LineContent}
 struct Link{L,D} <: AbstractToken
     link::L
@@ -106,7 +110,6 @@ properties_parser = begin
     )
 end
 
-import CombinedParserTools: annotation, value
 annotation(x::Link) = x.link
 value(x::Link) = x.description
 
@@ -126,8 +129,6 @@ orglink = begin
             end
 end
 
-import ..OrgParser: OrgBold, OrgItalic, OrgCode, OrgVerbatim, OrgStrike, OrgUnderline
-import ..OrgParser: OrgDrawer, OrgBlock, OrgDynamicBlock
 
 function orgtoken()
     @with_names org_radio_target = instance(Token, !Sequence("<<<", !re"[^<>\r\n \t]|[^<>\r\n \t][^<>\r\n]*[^<>\r\n \t]", ">>>"), :id)
@@ -195,6 +196,26 @@ function line_parsers(content)
     @with_names horizontal_rule = Sequence(not_at_end, !Sequence(indentation, Repeat(5, '-', '-'), whitespace_maybe), consume_lineend) do v
         OrgLine(NamedString[NamedString(:hr, v[2])], LineContent[], v[3])
     end
+
+    # ∇ FIX: Map the Tufte prefix to a strongly-typed NamedString to prevent silent parser rollback
+    @with_names bullet_item = map(Atomic(!!Sequence(indentation, Either("-","+"), re"[ \t]+"))) do v
+        NamedString(:list, v)
+    end
+
+    @with_names tool_call_line = Sequence(
+        not_at_end, bullet_item,
+        !!Repeat1(CharIn('a':'z','A':'Z','0':'9','_','-','.',':')), re"[ \t]+\[", !!Repeat1(CharNotIn("]")), "]", consume_lineend
+    ) do v
+        OrgLine(NamedString[v[2]], LineContent[OrgToolCall(v[3], v[5])], v[7])
+    end
+
+    @with_names definition_line = Sequence(
+        not_at_end, bullet_item,
+        !!Repeat1(CharNotIn(":\n\r")), re"[ \t]*::[ \t]*", !!re"[^\n\r]*", consume_lineend
+    ) do v
+        OrgLine(NamedString[v[2]], LineContent[OrgDefinition(strip(v[3]), strip(v[5]))], v[6])
+    end
+
     list_item = map(Atomic(!!Sequence(indentation, Either("-","+",enum_label), re"[ \t]+"))) do v
        NamedString(:list, v)
     end
@@ -261,6 +282,9 @@ function line_parsers(content)
         OrgLine(NamedString[], v[2], v[3])
     end
 
+    push!(line_parser, tool_call_line)
+    push!(line_parser, definition_line)
+    
     push!(line_parser, empty_line)
     push!(line_parser, content_line)
     push!(line_parser, list_line)

@@ -23,7 +23,9 @@ const consume_lineend = Either("\r\n", "\n", AtEnd())
 number = !!Sequence(CharIn('1':'9'), Repeat(CharIn('0':'9')))
 whitespace = whitespace_horizontal
 indentation = whitespace_maybe
-emptyline = !!(whitespace_maybe * consume_lineend)
+
+const physical_newline = Either("\r\n", "\n")
+emptyline = !!(whitespace_maybe * physical_newline)
 
 @with_names stars = Atomic(!Repeat1('*'))
 @with_names priority = Sequence(2, "[#", !CharIn('A':'Z','0':'9'), Sequence(']', Optional(' ')))
@@ -141,15 +143,18 @@ function orgtoken()
         org_link, org_radio_target, org_target, org_macro, org_fn_ref
     )
     
-    push!(orgt, map(x -> OrgBold(x.value), open_close(:bold, orgt, "*", "*")))
-    push!(orgt, map(x -> OrgItalic(x.value), open_close(:italics, orgt, "/", "/")))
-    push!(orgt, map(x -> OrgCode(x.value), open_close(:code, orgt, "=", "=")))
-    push!(orgt, map(x -> OrgVerbatim(x.value), open_close(:verbatim, orgt, "~", "~")))
-    push!(orgt, map(x -> OrgStrike(x.value), open_close(:strike, orgt, "+", "+")))
-    push!(orgt, map(x -> OrgUnderline(x.value), open_close(:underline, orgt, "_", "_")))
+    # ∇ THE ISOMORPHIC CURE: Epistemic Token Shield
+    # By forcing atomicity on the token evaluation loop, we mathematically eradicate
+    # the O(2^N) catastrophic backtracking when an inline closing tag is missing.
+    atomic_orgt = Atomic(orgt)
     
-    # ∇ ELEGANT FIX: Re-define default fallbacks to exclude `_` from `:literal`.
-    # This prevents the inner parser from greedily swallowing the closing underline.
+    push!(orgt, map(x -> OrgBold(x.value), open_close(:bold, atomic_orgt, "*", "*")))
+    push!(orgt, map(x -> OrgItalic(x.value), open_close(:italics, atomic_orgt, "/", "/")))
+    push!(orgt, map(x -> OrgCode(x.value), open_close(:code, atomic_orgt, "=", "=")))
+    push!(orgt, map(x -> OrgVerbatim(x.value), open_close(:verbatim, atomic_orgt, "~", "~")))
+    push!(orgt, map(x -> OrgStrike(x.value), open_close(:strike, atomic_orgt, "+", "+")))
+    push!(orgt, map(x -> OrgUnderline(x.value), open_close(:underline, atomic_orgt, "_", "_")))
+    
     push!(orgt, @annotate [
         :number     => !!Repeat1(CharIn('0':'9')), 
         :literal    => !!Repeat1(CharIn('a':'z','A':'Z','0':'9')),
@@ -159,7 +164,9 @@ function orgtoken()
     ])
     
     push!(orgt, instance(Token, !CharNotIn("\n"), :unknown))
-    return orgt
+    
+    # ∇ Yield the fully shielded parser
+    return atomic_orgt
 end
 
 simple_content_parser() = instance(Token, !re"[^\n\r]+", :text)
@@ -176,8 +183,9 @@ function line_parsers(content)
     
     @with_names content_line = Sequence(
         not_at_end, 
-        NegativeLookahead(content_exclusion), # NATIVE Lookahead!
-        map(x -> LineContent[x...], Repeat(content)), 
+        NegativeLookahead(content_exclusion), 
+        # ∇ FIXED: Atomic wrap prevents exponential backtracking of inline tokens
+        map(x -> LineContent[x...], Atomic(Repeat(content))), 
         consume_lineend) do v
             OrgLine(NamedString[], v[3], v[4]) 
         end
@@ -186,13 +194,15 @@ function line_parsers(content)
         OrgLine(NamedString[], LineContent[Token(:whitespace, "\n")], v[2][2])
     end
 
-    # ∇ FIX: Removed `OrgLine` type capture and corrected tuple indexing!
-    @with_names comment = Sequence(not_at_end, Atomic(!Sequence(indentation, re"#[ \t\n]")), Repeat(content), consume_lineend) do v
+
+    @with_names comment = Sequence(not_at_end, Atomic(!Sequence(indentation, re"#[ \t\n]")), Atomic(Repeat(content)), consume_lineend) do v
         OrgLine(NamedString[NamedString(:comment, v[2])], v[3], v[4])
     end
-    @with_names fixed_width = Sequence(not_at_end, !Sequence(indentation, ":", Either(re"[ \t]", at_lineend)), Repeat(content), consume_lineend) do v
+    
+    @with_names fixed_width = Sequence(not_at_end, !Sequence(indentation, ":", Either(re"[ \t]", at_lineend)), Atomic(Repeat(content)), consume_lineend) do v
         OrgLine(NamedString[NamedString(:fixed_width, v[2])], v[3], v[4])
     end
+
     @with_names horizontal_rule = Sequence(not_at_end, !Sequence(indentation, Repeat(5, '-', '-'), whitespace_maybe), consume_lineend) do v
         OrgLine(NamedString[NamedString(:hr, v[2])], LineContent[], v[3])
     end
@@ -219,7 +229,9 @@ function line_parsers(content)
     list_item = map(Atomic(!!Sequence(indentation, Either("-","+",enum_label), re"[ \t]+"))) do v
        NamedString(:list, v)
     end
-    @with_names list_line = Sequence(not_at_end, list_item, Repeat(content), !consume_lineend) do v
+
+
+    @with_names list_line = Sequence(not_at_end, list_item, Atomic(Repeat(content)), !consume_lineend) do v
         OrgLine(NamedString[v[2]], v[3], v[4])
     end
 
@@ -233,7 +245,8 @@ function line_parsers(content)
     # ∇ FIX: Repeat_until guarantees the fallback_parser cannot aggressively swallow the :END: tag
     @with_names drawer = map(OrgLine, Sequence(
         indentation, Atomic(Sequence(":", drawer_name, ":", indentation, consume_lineend)), 
-        Repeat_until(line_parser, Either(Sequence(indentation, re":END:"i, indentation, consume_lineend), AtEnd()))
+        # ∇ Wrap Repeat_until in Atomic to prevent combinatorial explosion on missing :END:
+        Atomic(Repeat_until(line_parser, Either(Sequence(indentation, re":END:"i, indentation, consume_lineend), AtEnd())))
     )) do v
         Line(NamedString[NamedString(:whitespace, v[1])], LineContent[OrgDrawer(v[2][2], v[3])])::OrgLine
     end
@@ -278,25 +291,29 @@ function line_parsers(content)
     end
 
     # ∇ FIX: Universal Catch-all fallback. Ensures line_parser NEVER fails on a non-headline line.
-    @with_names fallback_line = Sequence(not_at_end, map(x->LineContent[Token(:text, x)], !!re"[^\n\r]*"), consume_lineend) do v
+    @with_names fallback_line = Atomic(Sequence(
+        not_at_end, 
+        map(x->LineContent[Token(:text, x)], !!re"[^\n\r]*"), 
+        consume_lineend
+    ) do v
         OrgLine(NamedString[], v[2], v[3])
-    end
+    end)
 
     push!(line_parser, tool_call_line)
     push!(line_parser, definition_line)
-    
-    push!(line_parser, empty_line)
-    push!(line_parser, content_line)
-    push!(line_parser, list_line)
-    push!(line_parser, drawer)
-    push!(line_parser, property_line)
+    push!(line_parser, list_line)        # ∇ MOVED UP: Protect from content_line
+    push!(line_parser, horizontal_rule)  # ∇ MOVED UP: Protect from content_line
     push!(line_parser, block)
     push!(line_parser, dynamic_block)
     push!(line_parser, named)
+    push!(line_parser, drawer)
+    push!(line_parser, property_line)
     push!(line_parser, comment)
     push!(line_parser, fixed_width)
-    push!(line_parser, horizontal_rule)
-    push!(line_parser, fallback_line) # ∇ INJECTED CATCH-ALL HERE
+    
+    push!(line_parser, empty_line)
+    push!(line_parser, content_line)     # ∇ Eager consumer comes LAST
+    push!(line_parser, fallback_line) 
 
     atlinestart = NegativeLookahead(re"\*+ ") 
     Sequence(2, atlinestart, line_parser)     

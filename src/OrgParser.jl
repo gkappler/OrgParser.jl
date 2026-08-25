@@ -142,7 +142,7 @@ function OrgEntry(; level=0, prio="", todo=missing, title=[], tags=Symbol[], pla
 end
 
 
-struct OrgNode
+mutable struct OrgNode
     entry::OrgEntry
     children::Vector{OrgNode}
 end
@@ -201,12 +201,12 @@ end
 
 function extract_token(t::OrgBlock)
     attr = isempty(t.parameters) ? "" : " " * t.parameters
-    "#+BEGIN_$(t.name)$(attr)\n$(extract_text(t.children))\n#+END_$(t.name)"
+    "#+begin_$(lowercase(t.name))$(attr)\n$(extract_text(t.children))\n#+end_$(lowercase(t.name))"
 end
 
 function extract_token(t::OrgDynamicBlock)
     attr = isempty(t.parameters) ? "" : " " * t.parameters
-    "#+BEGIN: $(t.name)$(attr)\n$(extract_text(t.children))\n#+END:"
+    "#+begin: $(lowercase(t.name))$(attr)\n$(extract_text(t.children))\n#+end:"
 end
 
 # Legacy Fallbacks (for safety during transition)

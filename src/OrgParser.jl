@@ -67,7 +67,7 @@ export ID
 struct ID; id::String; end
 ID(x::Number) = ID("$x")
 Base.hash(x::ID, a...) = hash(x.id, a...)
-import Base: (==)
+import Base: ==
 (==)(x::ID, y::ID) = x.id == y.id
 Base.show(io::IO, x::ID) = print(io,"id:",x.id)
 
@@ -243,9 +243,11 @@ function extract_text(body)::String
     body isa AbstractString && return chomp(body)
     buf = IOBuffer()
     if body isa AbstractArray
-        for par in body
+        for (i, par) in enumerate(body)
             if par isa AbstractArray
                 for line in par; println(buf, extract_line(line)); end
+                # ∇ FIX: Strict paragraph separation, only if par wasn't empty
+                (i < length(body) && !isempty(par)) && println(buf)
             elseif hasproperty(par, :prefix) && hasproperty(par, :tokens)
                 println(buf, extract_line(par))
             else
@@ -256,8 +258,6 @@ function extract_text(body)::String
         print(buf, extract_token(body))
     end
     
-    # ∇ FIX: Preserve holy verbatim block whitespace! 
-    # Use rstrip to remove only the trailing lines `println` generates.
     res = String(take!(buf))
     return rstrip(res, ['\n', '\r'])
 end
@@ -297,8 +297,29 @@ function Base.show(io::IO, ::MIME"text/org", entry::OrgEntry)
         (!isempty(entry.tags)) && print(io, " :", join(entry.tags, ":"), ":")
         println(io)
     end
+    
+    # ∇ FIXED: Only write properties ONCE, strictly AFTER the planning block
+    if !isempty(entry.planning)
+        println(io, join([uppercase(string(k)) * ": " * string(v) for (k, v) in entry.planning], " "))
+    end
     (!isempty(entry.properties)) && write_properties(io, entry.properties)
         
+    if !isempty(entry.logbook)
+        println(io, ":LOGBOOK:")
+        for item in entry.logbook
+            if hasproperty(item, :prefix) && hasproperty(item, :tokens) # Duck-type OrgLine
+                println(io, extract_line(item))
+            elseif item isa NamedTuple && haskey(item, :start)          # Clock entry
+                dur = haskey(item, :duration) && !isnothing(item.duration) ? " =>  $(item.duration)" : ""
+                stop = haskey(item, :stop) && !isnothing(item.stop) ? "--$(item.stop) " : ""
+                println(io, "CLOCK: $(item.start) $stop$dur")           # ∇ Removed hardcoded `[]` brackets
+            else
+                println(io, string(item))
+            end
+        end
+        println(io, ":END:")
+    end
+    
     body_str = extract_text(entry.body)
     (!isempty(body_str)) && println(io, body_str)
 end
@@ -579,6 +600,8 @@ function org_body_to_md_blocks(body)
                         code = extract_text(t1.children)
                         if t1 isa OrgBlock && lowercase(t1.name) == "src"
                             push!(blocks, Markdown.Code(lang, code))
+                        elseif t1 isa OrgBlock && lowercase(t1.name) == "example" # ∇ FIX
+                            push!(blocks, Markdown.Code("example", code))
                         elseif t1 isa OrgBlock && lowercase(t1.name) == "quote"
                             push!(blocks, Markdown.BlockQuote(Any[Markdown.Paragraph(Any[code])]))
                         else

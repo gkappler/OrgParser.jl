@@ -56,9 +56,12 @@ inactive_ts_format = DateFormat("[Y-mm-dd e HH:MM]","english")
 @with_names org_date = Either([ TextParse.DateTimeToken(DateTime,DateFormat("y-m-d e",l)) for l in ("english","german") ])
 
 org_ts_date = Either(org_ts, org_date)
+org_ts_raw = !!re"<[^>\n]+>|\[[^\]\n]+\]" 
+
 org_ts_regexp = Sequence("<", org_ts_date,">")[2]
 org_ts_regexp_inactive = Sequence(2,"[", org_ts_date,"]")
 org_ts_regexp_both = Either(org_ts_regexp,org_ts_regexp_inactive)
+
 
 function minutes(x,multipliers=reverse([365,24,60,1]))
     length(x)==0 && return 0
@@ -75,10 +78,10 @@ clockentry = NamedParser(
     :clockentry,
     Sequence(
         indentation,re"CLOCK: "i, indentation,
-        :start => org_ts_regexp_both,
-        :stop => Optional(Sequence(2,"--",org_ts_regexp_both)),
-        :duration => Optional(Sequence(2,re" * => *",map(minutes,join(Repeat(TextParse.Numeric(Int)),":")))),
-        consume_lineend; # ∇ FIXED
+        :start => org_ts_raw,                                     # ∇ Use raw capture
+        :stop => Optional(Sequence(2,"--",org_ts_raw)),           # ∇ Use raw capture
+        :duration => Optional(Sequence(2,re" *=> *",map(minutes,join(Repeat(TextParse.Numeric(Int)),":")))),
+        consume_lineend;
     ))
 
 ts_formatf = TextParse.DateTimeToken(DateFormat("Y-mm-ddTHH:MM:SS","english"))
@@ -322,17 +325,22 @@ end
 import CombinedParsers.Regexp: at_lineend
 
 const PLANNING_KWS = re"(?i)(CLOSED|DEADLINE|SCHEDULED|SENT|CREATED)"
-@with_names planning_parser = Sequence(Sequence(2, indentation, !PLANNING_KWS, ":"), whitespace_maybe, org_ts_regexp_both, consume_lineend) do v
-    Symbol(lowercase(v[1])) => v[3] # Cast the matched PCRE substring to symbol
+@with_names planning_parser = Sequence(Sequence(2, indentation, !PLANNING_KWS, ":"), whitespace_maybe, !!re"<[^>\n]+>|\[[^\]\n]+\]", consume_lineend) do v
+    Symbol(lowercase(v[1])) => String(v[3])                       # ∇ Maps raw string back flawlessly
 end
 
 
 function paragraphs(v)
     R = Vector{OrgLine}[]
     for l in v
-        emptyline = l.tokens==LineContent[Token(:whitespace,"\n")] 
+        emptyline = l.tokens == LineContent[Token(:whitespace,"\n")] 
         (isempty(R) || emptyline) && push!(R, OrgLine[])
         !emptyline && !isempty(l.tokens) && push!(R[end], l)
+    end
+    
+    # ∇ FIX: Prevent empty trailing paragraphs from accumulating at EOF
+    while !isempty(R) && isempty(R[end])
+        pop!(R)
     end
     R
 end
